@@ -54,6 +54,7 @@ export function InvoiceTable({ onFiltersChange }: { onFiltersChange?: (f: Invoic
   const [search, setSearch] = useState<SearchFilters>({})
   const [statusTab, setStatusTab] = useState<string>(searchParams.get('status') ?? 'draft')
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [detailInv, setDetailInv] = useState<any | null>(null)
 
   // 목록 조회 필터를 그대로 엑셀 다운로드에도 넘긴다 (page/limit만 제외)
   const listFilters = {
@@ -450,7 +451,10 @@ export function InvoiceTable({ onFiltersChange }: { onFiltersChange?: (f: Invoic
                             title={inv.status === 'paid' || inv.status === 'cancelled' ? '결제완료/취소된 청구서는 대상이 아닙니다' : ''}
                           />
                         </td>
-                        <td className="px-4 py-4 font-mono text-xs text-gray-500">{inv.invoice_no}</td>
+                        <td className="px-4 py-4 font-mono text-xs">
+                          <button onClick={() => setDetailInv(inv)} title="청구내역 보기"
+                            className="text-blue-600 underline underline-offset-2 hover:text-blue-800">{inv.invoice_no}</button>
+                        </td>
                         <td className="px-4 py-4">
                           {vendor ? (
                             <div>
@@ -620,6 +624,54 @@ export function InvoiceTable({ onFiltersChange }: { onFiltersChange?: (f: Invoic
           </div>
         )}
       </div>
+      {detailInv && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDetailInv(null)}>
+          <div className="w-full max-w-2xl rounded-2xl bg-white p-6 shadow-xl" onClick={e => e.stopPropagation()}>
+            <div className="mb-4 flex items-start justify-between">
+              <div>
+                <h3 className="text-lg font-bold text-gray-900">청구내역</h3>
+                <p className="font-mono text-xs text-gray-500">{detailInv.invoice_no}</p>
+              </div>
+              <button onClick={() => setDetailInv(null)} className="text-gray-400 hover:text-gray-600">✕</button>
+            </div>
+            <div className="mb-4 grid grid-cols-2 gap-2 text-xs text-gray-600">
+              <p>발행일: {detailInv.issue_date}</p>
+              <p>만기일: {detailInv.due_date}</p>
+              <p>상태: <StatusBadge status={detailInv.status} /></p>
+              <p>결제완료일: {detailInv.paid_at ? String(detailInv.paid_at).slice(0, 10) : '-'}</p>
+            </div>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b text-xs text-gray-500">
+                  <th className="py-2 text-left font-medium">항목</th>
+                  <th className="py-2 text-right font-medium">수량</th>
+                  <th className="py-2 text-right font-medium">단가</th>
+                  <th className="py-2 text-right font-medium">금액</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {(detailInv.items ?? []).length === 0 && (
+                  <tr><td colSpan={4} className="py-6 text-center text-xs text-gray-400">등록된 청구 항목이 없습니다.</td></tr>
+                )}
+                {(detailInv.items ?? []).map((it: any, i: number) => (
+                  <tr key={i}>
+                    <td className="py-2 pr-2 text-gray-800">{it.description}</td>
+                    <td className="py-2 text-right text-gray-600">{it.quantity}</td>
+                    <td className="py-2 text-right text-gray-600">{formatKRW(Number(it.unit_price ?? 0))}</td>
+                    <td className="py-2 text-right font-medium text-gray-900">{formatKRW(Number(it.amount ?? 0))}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t text-sm">
+                <tr><td colSpan={3} className="pt-2 text-right text-gray-500">공급가액</td><td className="pt-2 text-right">{formatKRW(Number(detailInv.subtotal))}</td></tr>
+                <tr><td colSpan={3} className="text-right text-gray-500">부가세</td><td className="text-right">{formatKRW(Number(detailInv.tax_amount))}</td></tr>
+                <tr><td colSpan={3} className="text-right font-semibold text-gray-700">합계</td><td className="text-right font-bold text-gray-900">{formatKRW(Number(detailInv.total_amount))}</td></tr>
+              </tfoot>
+            </table>
+            {detailInv.notes && <p className="mt-4 whitespace-pre-wrap rounded-lg bg-gray-50 p-3 text-xs text-gray-600">{detailInv.notes}</p>}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

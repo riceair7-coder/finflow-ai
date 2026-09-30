@@ -195,7 +195,7 @@ async def prepaid_by_vendor(
 async def list_settlements(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
-    vendor_id: Optional[uuid.UUID] = None,
+    vendor_id: Optional[str] = None,
     status: Optional[str] = None,
     department_id: Optional[str] = None,
     unassigned: bool = Query(False, description="부서 미배정 정산만"),
@@ -233,7 +233,7 @@ async def list_settlements(
 
 @router.get("/export-xlsx")
 async def export_settlements_xlsx(
-    vendor_id: Optional[uuid.UUID] = None,
+    vendor_id: Optional[str] = None,
     status: Optional[str] = None,
     department_id: Optional[str] = None,
     unassigned: bool = Query(False),
