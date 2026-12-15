@@ -10,6 +10,8 @@ const VendorsPage      = lazy(() => import('./pages/VendorsPage').then(m => ({ d
 const TransactionsPage = lazy(() => import('./pages/TransactionsPage').then(m => ({ default: m.TransactionsPage })))
 const DepartmentsPage  = lazy(() => import('./pages/DepartmentsPage').then(m => ({ default: m.DepartmentsPage })))
 const UsersPage        = lazy(() => import('./pages/UsersPage').then(m => ({ default: m.UsersPage })))
+const TodoPage         = lazy(() => import('./pages/TodoPage').then(m => ({ default: m.TodoPage })))
+const BoardPage        = lazy(() => import('./pages/BoardPage').then(m => ({ default: m.BoardPage })))
 
 import { LoginPage } from './pages/LoginPage'
 import { NotificationToastContainer } from './components/common/NotificationToast'
@@ -18,19 +20,31 @@ import { useWebSocket } from './hooks/useWebSocket'
 import { useNotificationStore } from './store/notificationStore'
 import { useAuthStore } from './store/authStore'
 import { useWsStore } from './store/wsStore'
+import { ROLE_LABEL } from './api/auth'
+import { Badge, useTodoCounts } from './components/workflow/shared'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
 })
 
-const baseNav = [
-  { to: '/',            label: '대시보드',   icon: '◈',  end: true,  adminOnly: false },
-  { to: '/transactions', label: '거래 내역',  icon: '↔',  end: false, adminOnly: false },
-  { to: '/settlements',  label: '정산 관리',  icon: '≡',  end: false, adminOnly: false },
-  { to: '/invoices',     label: '청구서',     icon: '◻',  end: false, adminOnly: false },
-  { to: '/vendors',      label: '공급자 관리', icon: '⊞', end: false, adminOnly: true },
-  { to: '/departments',  label: '부서 관리',   icon: '▦',  end: false, adminOnly: true },
-  { to: '/users',        label: '사용자 관리', icon: '⎔',  end: false, adminOnly: true },
+// 메뉴는 '지금 누구 차례인가' 기준: 할 일 → 진행 현황 → 원장(조회) → 관리
+type NavItem = { to: string; label: string; icon: string; end: boolean; adminOnly: boolean; badge?: 'todo' }
+const navGroups: { title?: string; items: NavItem[] }[] = [
+  { items: [
+    { to: '/',      label: '할 일',     icon: '✓', end: true,  adminOnly: false, badge: 'todo' },
+    { to: '/board', label: '진행 현황', icon: '▤', end: false, adminOnly: false },
+  ] },
+  { title: '원장', items: [
+    { to: '/dashboard',    label: '대시보드',  icon: '◈', end: false, adminOnly: false },
+    { to: '/transactions', label: '거래 내역', icon: '↔', end: false, adminOnly: false },
+    { to: '/settlements',  label: '정산 관리', icon: '≡', end: false, adminOnly: false },
+    { to: '/invoices',     label: '청구서',    icon: '◻', end: false, adminOnly: false },
+  ] },
+  { title: '관리', items: [
+    { to: '/vendors',     label: '공급자 관리', icon: '⊞', end: false, adminOnly: true },
+    { to: '/departments', label: '부서 관리',   icon: '▦', end: false, adminOnly: true },
+    { to: '/users',       label: '사용자 관리', icon: '⎔', end: false, adminOnly: true },
+  ] },
 ]
 
 function RealtimeHandler() {
@@ -45,6 +59,7 @@ function RealtimeHandler() {
       addNotification({ type: 'success', title: '정산 승인됨', message: `${data.settlement_no} — ₩${Number(data.total_amount).toLocaleString()}` })
       qc.invalidateQueries({ queryKey: ['settlements'] })
       qc.invalidateQueries({ queryKey: ['dashboard-summary'] })
+      qc.invalidateQueries({ queryKey: ['wf-todo-counts'] })
     },
     settlement_rejected: (data: any) => {
       addNotification({ type: 'warning', title: '정산 반려됨', message: data.settlement_no })
@@ -83,7 +98,7 @@ function NotFoundPage() {
         to="/"
         className="mt-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
       >
-        대시보드로 이동
+        할 일로 이동
       </Link>
     </div>
   )
@@ -93,7 +108,7 @@ function Layout({ children }: { children: React.ReactNode }) {
   const user = useAuthStore(s => s.user)
   const clearAuth = useAuthStore(s => s.clear)
   const isAdmin = user?.role === 'admin'
-  const navItems = baseNav.filter(n => !n.adminOnly || isAdmin)
+  const { data: todo } = useTodoCounts()
   const [showChangePassword, setShowChangePassword] = useState(false)
 
   return (
@@ -112,24 +127,38 @@ function Layout({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* 네비게이션 */}
-        <nav className="flex-1 space-y-0.5 p-3 overflow-y-auto">
-          {navItems.map(({ to, label, icon, end }) => (
-            <NavLink
-              key={to}
-              to={to}
-              end={end}
-              className={({ isActive }) =>
-                `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
-                  isActive
-                    ? 'bg-blue-600 text-white shadow-sm'
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
-                }`
-              }
-            >
-              <span className="text-base leading-none">{icon}</span>
-              {label}
-            </NavLink>
-          ))}
+        <nav className="flex-1 space-y-4 overflow-y-auto p-3">
+          {navGroups.map((g, gi) => {
+            const items = g.items.filter(n => !n.adminOnly || isAdmin)
+            if (!items.length) return null
+            return (
+              <div key={gi} className="space-y-0.5">
+                {g.title && <p className="px-3 pb-1 text-[11px] font-semibold text-gray-400">{g.title}</p>}
+                {items.map(({ to, label, icon, end, badge }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={end}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-gray-500 hover:bg-gray-100 hover:text-gray-800'
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <span className="text-base leading-none">{icon}</span>
+                        {label}
+                        {badge === 'todo' && <Badge n={todo?.total} tone={isActive ? 'white' : 'rose'} />}
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
+            )
+          })}
         </nav>
 
         {/* 하단: 사용자 정보 + 로그아웃 */}
@@ -140,7 +169,7 @@ function Layout({ children }: { children: React.ReactNode }) {
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-xs font-medium text-gray-700">{user?.name || user?.email}</p>
-              <p className="truncate text-xs text-gray-400">{user?.role ?? '-'}</p>
+              <p className="truncate text-xs text-gray-400">{user?.role ? ROLE_LABEL[user.role] ?? user.role : '-'}</p>
             </div>
           </div>
           <button
@@ -193,7 +222,9 @@ function AppInner() {
         <Layout>
           <Suspense fallback={<PageSkeleton />}>
           <Routes>
-            <Route path="/"             element={<DashboardPage />} />
+            <Route path="/"             element={<TodoPage />} />
+            <Route path="/board"        element={<BoardPage />} />
+            <Route path="/dashboard"    element={<DashboardPage />} />
             <Route path="/transactions" element={<TransactionsPage />} />
             <Route path="/settlements"  element={<SettlementsPage />} />
             <Route path="/invoices"     element={<InvoicesPage />} />

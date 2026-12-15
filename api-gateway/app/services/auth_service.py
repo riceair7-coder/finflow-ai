@@ -83,3 +83,33 @@ def require_admin(user: User = Depends(current_user)) -> User:
     if user.role != UserRole.admin:
         raise HTTPException(status_code=403, detail="관리자 권한이 필요합니다.")
     return user
+
+
+# ── 역할 헬퍼 ────────────────────────────────────────────────────────────────
+# 전 부서 데이터를 열람하는 역할. 기존 화면의 "admin이 아니면 자기 부서만" 분기는 이걸로 판정한다.
+ALL_DEPT_ROLES = (UserRole.admin, UserRole.reviewer, UserRole.finance)
+
+
+def sees_all(user: User) -> bool:
+    return user.role in ALL_DEPT_ROLES
+
+
+def require_reviewer(user: User = Depends(current_user)) -> User:
+    """관재팀(확인/반려/부서배정) 권한 가드 — admin 포함."""
+    if user.role not in (UserRole.admin, UserRole.reviewer):
+        raise HTTPException(status_code=403, detail="관재팀 권한이 필요합니다.")
+    return user
+
+
+def require_finance(user: User = Depends(current_user)) -> User:
+    """재무팀(청구서 발행/발송/지급) 권한 가드 — admin 포함."""
+    if user.role not in (UserRole.admin, UserRole.finance):
+        raise HTTPException(status_code=403, detail="재무팀 권한이 필요합니다.")
+    return user
+
+
+def require_staff(user: User = Depends(current_user)) -> User:
+    """관재팀·재무팀·관리자 (부서 담당자 member 제외). 청구서 발행 등 재무 연결 전 단계의 공용 권한."""
+    if user.role not in ALL_DEPT_ROLES:
+        raise HTTPException(status_code=403, detail="관재팀 또는 재무팀 권한이 필요합니다.")
+    return user

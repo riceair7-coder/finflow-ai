@@ -59,5 +59,12 @@ class SettlementOut(BaseModel):
     reviewer_id: Optional[uuid.UUID] = None
     approved_at: Optional[datetime] = None
     notes: Optional[str] = None
+    stage: Optional[str] = None
+    requested_by: Optional[str] = None
+    requested_at: Optional[datetime] = None
+    reviewed_at: Optional[datetime] = None
+    return_reason: Optional[str] = None
+    claimed_amount: Optional[float] = None
+    request_note: Optional[str] = None
     created_at: datetime
     updated_at: datetime

@@ -4,6 +4,7 @@ import { usersApi, type User, type UserCreate, type UserUpdate, type UserRole } 
 import { departmentsApi, type Department } from '../api/departments'
 import { useAuthStore } from '../store/authStore'
 import clsx from 'clsx'
+import { ROLE_LABEL } from '../api/auth'
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
@@ -119,8 +120,10 @@ function UserForm({
           <label className="block text-xs font-medium text-gray-600 mb-1.5">역할</label>
           <select value={form.role} onChange={set('role')}
             className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-blue-400 focus:outline-none">
-            <option value="member">member</option>
-            <option value="admin">admin</option>
+            <option value="member">부서 담당자 (자기 부서 청구)</option>
+            <option value="reviewer">관재팀 (청구 확인·반려, 전 부서 열람)</option>
+            <option value="finance">재무팀 (전 부서 열람, 지급)</option>
+            <option value="admin">관리자 (전체 + 사용자·부서 관리)</option>
           </select>
         </div>
       </div>
@@ -297,8 +300,11 @@ export function UsersPage() {
                     <td className="px-5 py-3.5">
                       <span className={clsx(
                         'rounded-full px-2 py-0.5 text-xs font-medium',
-                        u.role === 'admin' ? 'bg-amber-50 text-amber-700' : 'bg-gray-100 text-gray-600',
-                      )}>{u.role}</span>
+                        u.role === 'admin' ? 'bg-amber-50 text-amber-700'
+                          : u.role === 'reviewer' ? 'bg-violet-50 text-violet-700'
+                          : u.role === 'finance' ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-gray-100 text-gray-600',
+                      )}>{ROLE_LABEL[u.role] ?? u.role}</span>
                     </td>
                     <td className="px-5 py-3.5">
                       {u.is_active

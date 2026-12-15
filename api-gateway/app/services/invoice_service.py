@@ -103,7 +103,7 @@ class InvoiceService:
         await self._db.execute(
             update(Settlement)
             .where(Settlement.invoice_id == invoice.id)
-            .values(status=SettlementStatus.paid)
+            .values(status=SettlementStatus.paid, stage="paid")
         )
         await self._db.commit()
         await self._db.refresh(invoice)

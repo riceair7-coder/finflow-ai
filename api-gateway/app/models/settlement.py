@@ -36,6 +36,15 @@ class Settlement(Base):
     reviewer_id: Mapped[str | None] = mapped_column(String(36))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text)
+    # 결재 흐름 단계 (사용자에게 보이는 유일한 상태) — app.services.workflow_service.Stage 참고
+    #   requested(관재 확인 대기) / returned(반려, 부서 차례) / confirmed(관재 확인완료) / paid / cancelled
+    stage: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    requested_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    return_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_amount: Mapped[float | None] = mapped_column(Numeric(15, 2), nullable=True)  # 부서가 거래명세서 기준으로 입력한 청구금액
+    request_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=func.now(), onupdate=func.now())
 

@@ -8,6 +8,8 @@ from app.database import get_db
 from app.models.account import Department
 from app.models.transaction import Transaction
 from app.models.vendor import Vendor
+from app.models.user import User
+from app.services.auth_service import require_admin
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationMeta
 from app.schemas.vendor import VendorBulkAssignDepartment, VendorCreate, VendorOut, VendorUpdate
 
@@ -87,7 +89,7 @@ async def update_vendor(vendor_id: str, body: VendorUpdate, db: AsyncSession = D
 
 
 @router.delete("/{vendor_id}", response_model=ApiResponse[dict])
-async def delete_vendor(vendor_id: str, db: AsyncSession = Depends(get_db)):
+async def delete_vendor(vendor_id: str, db: AsyncSession = Depends(get_db), _a: User = Depends(require_admin)):
     result = await db.execute(select(Vendor).where(Vendor.id == vendor_id))
     vendor = result.scalar_one_or_none()
     if not vendor:

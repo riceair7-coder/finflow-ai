@@ -9,6 +9,8 @@ import { SearchPanel, type SearchFilters } from '../components/common/SearchPane
 import { VendorSearchSelect } from '../components/common/VendorSearchSelect'
 import { buildDeptPaletteMap, lookupPalette, NEUTRAL } from '../utils/deptColor'
 import clsx from 'clsx'
+import { seesAll } from '../api/auth'
+import { StagePill } from '../components/workflow/shared'
 
 const IMPORT_PANEL_KEY = 'finflow.import_panel_collapsed'
 const DEPT_ALL_KEY = '__all__'
@@ -110,13 +112,17 @@ function TransactionDrawer({ tx, vendor, dept, onClose }: {
             </Row>
             <Row label="부서">{dept?.name ?? <span className="text-amber-600">미배정</span>}</Row>
             <Row label="계정코드">{tx.account_code || '-'}</Row>
-            <Row label="상태">
+            <Row label="진행 단계">
+              <StagePill stage={tx.stage ?? (tx.is_prepaid ? 'prepaid' : tx.is_settled ? 'requested' : 'unclaimed')} />
+              {tx.is_prepaid && tx.paid_at && <span className="ml-2 text-xs text-gray-500">{tx.paid_at.slice(0, 10)} 지급</span>}
+            </Row>
+            <Row label="AI 분류">
               <span className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_COLORS[tx.status])}>
                 {STATUS_LABELS[tx.status]}
               </span>
-            </Row>
-            <Row label="정산상태">
-              {tx.is_settled ? '정산묶임' : tx.is_prepaid ? `사전입금${tx.paid_at ? ` (${tx.paid_at.slice(0, 10)})` : ''}` : tx.is_settlement_target ? '정산대상' : '미처리'}
+              {tx.ai_classification_confidence != null && (
+                <span className="ml-2 text-xs text-gray-500">신뢰도 {(tx.ai_classification_confidence * 100).toFixed(0)}%</span>
+              )}
             </Row>
             <Row label="분류 근거">
               <p>{basis}</p>
@@ -144,8 +150,9 @@ export function TransactionsPage() {
   const [statusFilter, setStatusFilter] = useState('')
   const initialUser = useAuthStore.getState().user
   const isAdmin = useAuthStore(s => s.user?.role === 'admin')
+  const canSeeAll = useAuthStore(s => seesAll(s.user?.role))
   const [deptTab, setDeptTab] = useState<string>(
-    initialUser && initialUser.role !== 'admin' && initialUser.department_id
+    initialUser && !seesAll(initialUser.role) && initialUser.department_id
       ? initialUser.department_id
       : DEPT_ALL_KEY
   )
@@ -209,7 +216,7 @@ export function TransactionsPage() {
   const [importResult, setImportResult] = useState<ImportResult | null>(null)
   const [importError, setImportError] = useState<string | null>(null)
   const [search, setSearch] = useState<SearchFilters>({})
-  const [viewFilter, setViewFilter] = useState<'unprocessed' | 'target' | 'settled' | 'prepaid' | 'all'>('unprocessed')
+  const [viewFilter, setViewFilter] = useState<'unclaimed' | 'in_progress' | 'done' | 'prepaid' | 'all'>('unclaimed')
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
   // 목록 조회에 쓰는 필터 — 엑셀 다운로드에도 그대로 넘긴다 (page/limit만 제외)
@@ -222,7 +229,7 @@ export function TransactionsPage() {
   }
   // 'view'는 항상 값이 있으므로 기본값(unprocessed)일 때는 필터 개수에서 제외
   const filterCount = (Object.entries(listFilters) as [string, unknown][])
-    .filter(([k, v]) => v !== undefined && v !== '' && v !== false && !(k === 'view' && v === 'unprocessed'))
+    .filter(([k, v]) => v !== undefined && v !== '' && v !== false && !(k === 'view' && v === 'unclaimed'))
     .length
 
   const downloadXlsx = async () => {
@@ -467,19 +474,11 @@ export function TransactionsPage() {
 
       {/* 필터 */}
       <div className="flex flex-wrap gap-3">
-        <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1) }}
-          className="rounded-xl border border-gray-200 px-4 py-2 text-sm focus:border-blue-400 focus:outline-none">
-          <option value="">전체 상태</option>
-          <option value="pending">대기중</option>
-          <option value="classified">분류완료</option>
-          <option value="approved">승인됨</option>
-          <option value="rejected">반려됨</option>
-        </select>
         <select value={viewFilter} onChange={e => { setViewFilter(e.target.value as any); setPage(1) }}
           className="rounded-xl border border-gray-200 px-4 py-2 text-sm focus:border-blue-400 focus:outline-none">
-          <option value="unprocessed">미처리 거래만 (기본)</option>
-          <option value="target">정산대상 (정산관리 포함)</option>
-          <option value="settled">정산 묶임</option>
+          <option value="unclaimed">청구 전 (기본)</option>
+          <option value="in_progress">청구~확인 진행 중</option>
+          <option value="done">지급 완료</option>
           <option value="prepaid">사전입금</option>
           <option value="all">전체</option>
         </select>
@@ -505,7 +504,7 @@ export function TransactionsPage() {
           {(() => {
             const counts = deptCountsData?.data.data
             const me = useAuthStore.getState().user
-            const isAdmin = me?.role === 'admin'
+            const isAdmin = seesAll(me?.role)
 
             let deptTabs: { key: string; label: string; count: number; deptKey?: string }[]
             if (isAdmin) {
@@ -586,28 +585,6 @@ export function TransactionsPage() {
           </button>
           <button
             onClick={() => {
-              if (confirm(`선택한 ${selected.size}건을 정산대상으로 표시합니다.\n미처리 목록에서 빠지고 '정산대상' 탭으로 이동합니다.`)) {
-                setTargetMutation.mutate({ tx_ids: Array.from(selected), is_settlement_target: true })
-              }
-            }}
-            disabled={setTargetMutation.isPending}
-            className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
-          >
-            정산대상으로 표시
-          </button>
-          <button
-            onClick={() => {
-              if (confirm(`선택한 ${selected.size}건을 미처리로 되돌립니다.\n('정산대상' 표시 해제)`)) {
-                setTargetMutation.mutate({ tx_ids: Array.from(selected), is_settlement_target: false })
-              }
-            }}
-            disabled={setTargetMutation.isPending}
-            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-          >
-            미처리로 되돌리기
-          </button>
-          <button
-            onClick={() => {
               if (confirm(`선택한 ${selected.size}건의 거래를 영구 삭제합니다.\n되돌릴 수 없습니다. 계속할까요?`)) {
                 deleteMutation.mutate(Array.from(selected))
               }
@@ -617,7 +594,7 @@ export function TransactionsPage() {
           >
             삭제
           </button>
-          {isAdmin && (
+          {canSeeAll && (
             <>
               <span className="text-gray-300">|</span>
               <span className="text-xs text-gray-600">담당 부서 배정:</span>
@@ -652,7 +629,7 @@ export function TransactionsPage() {
 
       <div className="rounded-2xl border bg-white shadow-sm overflow-hidden">
        <div className="overflow-x-auto">
-        <table className="w-full min-w-[1280px] text-sm">
+        <table className="w-full min-w-[880px] text-sm">
           {/* sticky — 긴 목록에서 스크롤해도 컬럼명이 보이도록 */}
           <thead className="sticky top-0 z-10">
             <tr className="border-b bg-gray-50 text-left text-xs font-medium uppercase tracking-wide text-gray-400">
@@ -673,24 +650,17 @@ export function TransactionsPage() {
                 />
               </th>
               <th className="px-4 py-3">날짜</th>
-              <th className="px-4 py-3">승인번호</th>
-              <th className="px-4 py-3">설명</th>
-              <th className="px-4 py-3">공급자</th>
+              <th className="px-4 py-3">공급자 · 품목</th>
               <th className="px-4 py-3">부서</th>
-              <th className="px-4 py-3 text-right">공급가액</th>
-              <th className="px-4 py-3 text-right">세액</th>
-              <th className="px-4 py-3 text-right">합계금액</th>
-              <th className="px-4 py-3">정산상태</th>
-              <th className="px-4 py-3">출처</th>
-              <th className="px-4 py-3">상태</th>
-              <th className="px-4 py-3">신뢰도</th>
-              <th className="px-4 py-3">상세</th>
+              <th className="px-4 py-3 text-right">금액</th>
+              <th className="px-4 py-3">진행 단계</th>
+              <th className="px-4 py-3"><span className="sr-only">상세</span></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-50">
             {isLoading
               ? Array.from({ length: 8 }).map((_, i) => (
-                  <tr key={i}>{Array.from({ length: 14 }).map((_, j) => (
+                  <tr key={i}>{Array.from({ length: 7 }).map((_, j) => (
                     <td key={j} className="px-4 py-3.5"><div className="h-4 animate-pulse rounded bg-gray-100" /></td>
                   ))}</tr>
                 ))
@@ -715,32 +685,16 @@ export function TransactionsPage() {
                         />
                       </td>
                       <td className="px-4 py-3.5 text-gray-500 whitespace-nowrap">{tx.transaction_date}</td>
-                      <td className="px-4 py-3.5">
-                        {tx.external_id ? (
-                          <span
-                            className="block max-w-[160px] truncate font-mono text-xs text-gray-500"
-                            title={tx.external_id}
-                          >
-                            {tx.external_id}
-                          </span>
-                        ) : <span className="text-gray-300">-</span>}
-                      </td>
-                      <td className="px-4 py-3.5 max-w-xs">
+                      <td className="px-4 py-3.5 max-w-md">
+                        <p className="truncate text-sm font-medium text-gray-900">{vendor?.name ?? '-'}</p>
                         <button
                           type="button"
                           onClick={() => setDetailTx(tx)}
-                          title="클릭하여 상세 보기"
-                          className="block w-full truncate text-left text-gray-900 hover:text-blue-700 hover:underline"
+                          title={`${tx.description ?? ''}\n승인번호 ${tx.external_id ?? '-'} · 클릭하여 상세 보기`}
+                          className="block w-full truncate text-left text-xs text-gray-500 hover:text-blue-700 hover:underline"
                         >
                           {tx.description ?? '-'}
                         </button>
-                        {tx.account_code && <span className="text-xs text-gray-400">계정: {tx.account_code}</span>}
-                      </td>
-                      <td className="px-4 py-3.5">
-                        {vendor
-                          ? <div><p className="font-medium text-gray-900 text-xs">{vendor.name}</p>
-                              <p className="text-xs text-gray-400 font-mono">{vendor.business_registration_no}</p></div>
-                          : <span className="text-gray-300">-</span>}
                       </td>
                       <td className="px-4 py-3.5 text-xs">
                         {dept ? (() => {
@@ -753,68 +707,21 @@ export function TransactionsPage() {
                           )
                         })() : <span className="text-gray-300">-</span>}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-xs text-gray-600 whitespace-nowrap">
-                        {tx.supply_amount != null ? fmt(Number(tx.supply_amount)) : <span className="text-gray-300">-</span>}
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <p className="font-semibold text-gray-900 tabular-nums">{fmt(tx.amount)}</p>
+                        {tx.supply_amount != null && (
+                          <p className="text-[11px] text-gray-400 tabular-nums">
+                            공급 {fmt(Number(tx.supply_amount))} · 세액 {fmt(Number(tx.tax_amount ?? 0))}
+                          </p>
+                        )}
                       </td>
-                      <td className="px-4 py-3.5 text-right text-xs text-gray-600 whitespace-nowrap">
-                        {tx.tax_amount != null ? fmt(Number(tx.tax_amount)) : <span className="text-gray-300">-</span>}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-semibold text-gray-900 whitespace-nowrap">{fmt(tx.amount)}</td>
                       <td className="px-4 py-3.5">
                         <div className="flex flex-col items-start gap-0.5">
-                          {tx.is_settled ? (
-                            // 정산관리로 넘어간(정산 묶임) 거래 — 상태 고정 배지
-                            <span
-                              className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-700"
-                              title="정산관리로 넘어감 (정산 묶임)"
-                            >
-                              정산묶임
-                            </span>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                if (!tx.is_prepaid) {
-                                  // 사전입금으로 전환 — 오늘 날짜로 paid_at 설정
-                                  setPrepaidMutation.mutate({ tx_ids: [tx.id], is_prepaid: true, paid_at: new Date().toISOString().slice(0, 10) })
-                                } else {
-                                  setPrepaidMutation.mutate({ tx_ids: [tx.id], is_prepaid: false })
-                                }
-                              }}
-                              disabled={setPrepaidMutation.isPending}
-                              className={clsx(
-                                'rounded-full px-2 py-0.5 text-xs font-medium transition-colors',
-                                tx.is_prepaid
-                                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
-                                  : tx.is_settlement_target
-                                    ? 'bg-blue-100 text-blue-700 hover:bg-amber-100 hover:text-amber-800'
-                                    : 'bg-gray-100 text-gray-500 hover:bg-amber-100 hover:text-amber-800',
-                              )}
-                              title="클릭하여 사전입금 전환 (정산대상 표시는 상단 버튼 사용)"
-                            >
-                              {tx.is_prepaid ? '✓ 사전입금' : tx.is_settlement_target ? '정산대상' : '미처리'}
-                            </button>
-                          )}
+                          <StagePill stage={tx.stage ?? (tx.is_prepaid ? 'prepaid' : tx.is_settled ? 'requested' : 'unclaimed')} />
                           {tx.is_prepaid && tx.paid_at && (
-                            <span className="text-[10px] text-amber-700">{tx.paid_at.slice(0, 10)}</span>
+                            <span className="text-[10px] text-violet-700">{tx.paid_at.slice(0, 10)} 지급</span>
                           )}
                         </div>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600">{SOURCE_LABELS[tx.source] ?? tx.source}</span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className={clsx('inline-flex rounded-full px-2 py-0.5 text-xs font-medium', STATUS_COLORS[tx.status])}>
-                          {STATUS_LABELS[tx.status]}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        {tx.ai_classification_confidence != null ? (
-                          <span className={clsx('text-xs font-semibold',
-                            tx.ai_classification_confidence >= 0.9 ? 'text-emerald-600' :
-                            tx.ai_classification_confidence >= 0.7 ? 'text-amber-600' : 'text-rose-600')}>
-                            {(tx.ai_classification_confidence * 100).toFixed(0)}%
-                          </span>
-                        ) : <span className="text-gray-300">-</span>}
                       </td>
                       <td className="px-4 py-3.5">
                         <button
@@ -831,7 +738,7 @@ export function TransactionsPage() {
                 })}
             {!isLoading && transactions.length === 0 && (
               <tr>
-                <td colSpan={14} className="px-5 py-12 text-center">
+                <td colSpan={7} className="px-5 py-12 text-center">
                   <p className="text-2xl text-gray-200">📄</p>
                   <p className="mt-2 text-sm text-gray-500">조건에 맞는 거래가 없습니다.</p>
                   <p className="mt-0.5 text-xs text-gray-400">뷰·부서 탭이나 검색 조건을 바꿔보세요.</p>

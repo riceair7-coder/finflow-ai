@@ -15,7 +15,7 @@ from app.models.user import User, UserRole
 from app.models.vendor import Vendor
 from app.schemas.common import ApiResponse, PaginatedResponse, PaginationMeta
 from app.schemas.invoice import InvoiceCreate, InvoiceOut
-from app.services.auth_service import current_user, require_admin
+from app.services.auth_service import current_user, sees_all, require_admin, require_staff
 from app.services.invoice_service import InvoiceService
 
 router = APIRouter()
@@ -38,7 +38,7 @@ async def list_invoices(
     user: User = Depends(current_user),
 ):
     # member는 자기 부서로 강제
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         department_id = user.department_id
         unassigned = False
         if not department_id:
@@ -68,7 +68,7 @@ async def invoices_department_counts(
 ):
     service = InvoiceService(db)
     counts = await service.department_counts()
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"total": 0, "unassigned": 0, "by_department": {}})
         my_count = counts["by_department"].get(user.department_id, 0)
@@ -88,7 +88,7 @@ async def invoices_status_counts(
     """탭 카운트용 — 상태별 청구서 수. member는 자기 부서 한정."""
     from sqlalchemy import func as _func
     q = select(Invoice.status, _func.count(Invoice.id)).group_by(Invoice.status)
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"total": 0, "by_status": {}})
         q = q.where(Invoice.department_id == user.department_id)
@@ -99,7 +99,7 @@ async def invoices_status_counts(
 
 
 @router.post("", response_model=ApiResponse[InvoiceOut], status_code=201)
-async def create_invoice(body: InvoiceCreate, db: AsyncSession = Depends(get_db)):
+async def create_invoice(body: InvoiceCreate, db: AsyncSession = Depends(get_db), _u: User = Depends(require_staff)):
     service = InvoiceService(db)
     invoice = await service.create(body)
     return ApiResponse(success=True, data=InvoiceOut.model_validate(invoice))
@@ -132,7 +132,7 @@ async def export_invoices_xlsx(
     from app.models.account import Department
 
     # member는 자기 부서로 강제
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         department_id = user.department_id
         unassigned = False
         if not department_id:
@@ -456,14 +456,14 @@ async def get_invoice(invoice_id: uuid.UUID, db: AsyncSession = Depends(get_db))
 
 
 @router.post("/{invoice_id}/send", response_model=ApiResponse[InvoiceOut])
-async def send_invoice(invoice_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def send_invoice(invoice_id: uuid.UUID, db: AsyncSession = Depends(get_db), _u: User = Depends(require_staff)):
     service = InvoiceService(db)
     invoice = await service.send(invoice_id)
     return ApiResponse(success=True, data=InvoiceOut.model_validate(invoice))
 
 
 @router.patch("/{invoice_id}/paid", response_model=ApiResponse[InvoiceOut])
-async def mark_paid(invoice_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+async def mark_paid(invoice_id: uuid.UUID, db: AsyncSession = Depends(get_db), _u: User = Depends(require_staff)):
     service = InvoiceService(db)
     invoice = await service.mark_paid(invoice_id)
     return ApiResponse(success=True, data=InvoiceOut.model_validate(invoice))
@@ -494,7 +494,7 @@ async def bulk_send_invoices(
         Invoice.id.in_(body.invoice_ids),
         Invoice.status == InvoiceStatus.draft,
     )
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"updated": 0})
         q = q.where(Invoice.department_id == user.department_id)
@@ -549,7 +549,7 @@ async def delete_invoice(
     inv = r.scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="청구서를 찾을 수 없습니다.")
-    if user.role != UserRole.admin and inv.department_id != user.department_id:
+    if not sees_all(user) and inv.department_id != user.department_id:
         raise HTTPException(status_code=403, detail="다른 부서의 청구서는 삭제할 수 없습니다.")
     if inv.status == InvoiceStatus.paid and user.role != UserRole.admin:
         raise HTTPException(status_code=403, detail="결제완료된 청구서는 admin만 삭제할 수 있습니다.")
@@ -558,7 +558,7 @@ async def delete_invoice(
     from app.models.settlement import SettlementStatus as _SS
     await db.execute(
         update(Settlement).where(Settlement.invoice_id == inv.id)
-        .values(invoice_id=None, status=_SS.approved)
+        .values(invoice_id=None, status=_SS.approved, stage="confirmed")
     )
     await db.delete(inv)
     await db.commit()
@@ -585,7 +585,7 @@ async def postpone_invoice(
     inv = r.scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="청구서를 찾을 수 없습니다.")
-    if user.role != UserRole.admin and inv.department_id != user.department_id:
+    if not sees_all(user) and inv.department_id != user.department_id:
         raise HTTPException(status_code=403, detail="다른 부서의 청구서는 재청구할 수 없습니다.")
     if inv.status in (InvoiceStatus.paid, InvoiceStatus.cancelled):
         raise HTTPException(
@@ -612,7 +612,7 @@ async def cancel_invoice(
     inv = r.scalar_one_or_none()
     if not inv:
         raise HTTPException(status_code=404, detail="청구서를 찾을 수 없습니다.")
-    if user.role != UserRole.admin and inv.department_id != user.department_id:
+    if not sees_all(user) and inv.department_id != user.department_id:
         raise HTTPException(status_code=403, detail="다른 부서의 청구서는 반려할 수 없습니다.")
     if inv.status == InvoiceStatus.paid:
         raise HTTPException(status_code=409, detail="결제완료된 청구서는 반려할 수 없습니다. 삭제하세요.")
@@ -649,7 +649,7 @@ async def update_paid_date(
     inv.status = InvoiceStatus.paid
     await db.execute(
         update(Settlement).where(Settlement.invoice_id == inv.id)
-        .values(status=SettlementStatus.paid)
+        .values(status=SettlementStatus.paid, stage="paid")
     )
     await db.commit()
     await db.refresh(inv)
@@ -686,7 +686,7 @@ async def bulk_pay_invoices(
     from app.models.settlement import Settlement, SettlementStatus
     await db.execute(
         update(Settlement).where(Settlement.invoice_id.in_(invoice_ids))
-        .values(status=SettlementStatus.paid)
+        .values(status=SettlementStatus.paid, stage="paid")
     )
     await db.commit()
     return ApiResponse(success=True, data={"updated": len(allowed)})

@@ -6,8 +6,10 @@ from app.models.transaction import Transaction
 from app.models.user import User, UserRole
 from app.models.user_email import UserSecondaryEmail
 from app.models.vendor import Vendor
+from app.models.workflow import DepartmentAssignee, SettlementEvent
+from app.models.workflow import DepartmentAssignee, SettlementEvent
 
 __all__ = [
     "Account", "Department", "Invoice", "Settlement", "SettlementAttachment",
-    "Transaction", "User", "UserRole", "UserSecondaryEmail", "Vendor",
+    "Transaction", "User", "UserRole", "UserSecondaryEmail", "Vendor", "DepartmentAssignee", "SettlementEvent", "DepartmentAssignee", "SettlementEvent",
 ]

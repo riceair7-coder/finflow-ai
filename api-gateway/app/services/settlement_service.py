@@ -46,7 +46,7 @@ class SettlementService:
         # 사전입금/이미정산 거래는 제외, classified/approved만 후보
         tx_q = select(Transaction).where(
             Transaction.vendor_id == vendor_id,
-            Transaction.status.in_([TransactionStatus.approved, TransactionStatus.classified]),
+            Transaction.status != TransactionStatus.rejected,
             Transaction.is_prepaid.is_(False),
         )
         if period_start is not None:
@@ -85,6 +85,8 @@ class SettlementService:
             total_amount=total,
             matched_transactions=matched_ids,
             notes=notes,
+            stage="requested",
+            requested_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         self._db.add(settlement)
         return settlement
@@ -139,7 +141,7 @@ class SettlementService:
         q = select(Transaction).where(
             Transaction.vendor_id == vendor_id,
             Transaction.is_prepaid.is_(False),
-            Transaction.status.in_([TransactionStatus.approved, TransactionStatus.classified]),
+            Transaction.status != TransactionStatus.rejected,
         )
         if department_id:
             q = q.where(Transaction.department_id == department_id)
@@ -195,8 +197,8 @@ class SettlementService:
                 raise ConflictError("선택한 거래 중 공급자가 다른 거래가 있습니다.")
             if t.is_prepaid:
                 raise ConflictError("사전입금 거래는 정산 대상이 될 수 없습니다.")
-            if t.status not in (TransactionStatus.approved, TransactionStatus.classified):
-                raise ConflictError("승인되지 않은 거래가 포함되어 있습니다.")
+            if t.status == TransactionStatus.rejected:
+                raise ConflictError("반려된 거래가 포함되어 있습니다.")
             if scoped_department_id and t.department_id != scoped_department_id:
                 raise ConflictError("본인 부서가 아닌 거래가 포함되어 있습니다.")
 
@@ -212,6 +214,8 @@ class SettlementService:
             total_amount=total,
             matched_transactions=ids,
             notes=notes,
+            stage="requested",
+            requested_at=datetime.now(timezone.utc).replace(tzinfo=None),
         )
         self._db.add(settlement)
         await self._db.commit()
@@ -238,7 +242,7 @@ class SettlementService:
 
         q = select(Transaction).where(
             Transaction.is_prepaid.is_(False),
-            Transaction.status.in_([TransactionStatus.approved, TransactionStatus.classified]),
+            Transaction.status != TransactionStatus.rejected,
             Transaction.vendor_id.isnot(None),
         )
         if department_id:
@@ -396,15 +400,23 @@ class SettlementService:
 
         return {"total": int(total), "unassigned": int(unassigned), "by_department": by_department}
 
-    async def approve(self, settlement_id: uuid.UUID, data: SettlementReview) -> Settlement:
+    async def approve(self, settlement_id: uuid.UUID, data: SettlementReview, actor_id: Optional[str] = None) -> Settlement:
         settlement = await self.get(settlement_id)
         if settlement.status not in (SettlementStatus.pending, SettlementStatus.reviewing):
             raise ConflictError(f"Cannot approve settlement in status: {settlement.status}")
+        from app.services.workflow_service import record_event
+        prev = settlement.stage
         settlement.status = SettlementStatus.approved
         # DateTime 컬럼은 TIMESTAMP WITHOUT TIME ZONE — naive UTC로 저장
         settlement.approved_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        settlement.reviewed_at = settlement.approved_at
+        settlement.stage = "confirmed"
+        settlement.return_reason = None
+        if actor_id:
+            settlement.reviewer_id = actor_id
         if data.notes:
             settlement.notes = data.notes
+        record_event(self._db, settlement.id, prev, "confirmed", actor_id, data.notes)
         await self._db.commit()
         await self._db.refresh(settlement)
 
@@ -416,13 +428,20 @@ class SettlementService:
         })
         return settlement
 
-    async def reject(self, settlement_id: uuid.UUID, data: SettlementReview) -> Settlement:
+    async def reject(self, settlement_id: uuid.UUID, data: SettlementReview, actor_id: Optional[str] = None) -> Settlement:
+        """(기존 정산관리 화면) 정산 취소 — 묶였던 거래를 미정산으로 되돌린다. 부서로 돌려보내는 반려는 workflow의 return."""
         settlement = await self.get(settlement_id)
         if settlement.status == SettlementStatus.paid:
             raise ConflictError("Cannot reject a paid settlement")
+        from app.services.workflow_service import record_event
+        prev = settlement.stage
         settlement.status = SettlementStatus.rejected
+        settlement.stage = "cancelled"
+        if actor_id:
+            settlement.reviewer_id = actor_id
         if data.notes:
             settlement.notes = data.notes
+        record_event(self._db, settlement.id, prev, "cancelled", actor_id, data.notes)
         await self._db.commit()
         await self._db.refresh(settlement)
 

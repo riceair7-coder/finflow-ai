@@ -28,7 +28,7 @@ from app.schemas.settlement import (
     SettlementOut,
     SettlementReview,
 )
-from app.services.auth_service import current_user
+from app.services.auth_service import current_user, sees_all, require_reviewer, require_staff
 from app.services.invoice_service import InvoiceService
 from app.services.settlement_service import SettlementService
 
@@ -61,7 +61,8 @@ async def _load_settlement_for_user(db: AsyncSession, settlement_id: uuid.UUID, 
     s = row.scalar_one_or_none()
     if not s:
         raise HTTPException(status_code=404, detail="정산을 찾을 수 없습니다.")
-    if user.role != UserRole.admin and s.department_id != user.department_id:
+    from app.services.workflow_service import can_access_department
+    if not await can_access_department(db, user, s.department_id):
         raise HTTPException(status_code=403, detail="다른 부서의 정산은 접근할 수 없습니다.")
     return s
 
@@ -124,7 +125,7 @@ async def unsettled_by_vendor(
 ):
     """공급자별 미정산 거래 잔액 (사전입금 제외)."""
     service = SettlementService(db)
-    department_id = user.department_id if user.role != UserRole.admin else None
+    department_id = user.department_id if not sees_all(user) else None
     items = await service.unsettled_by_vendor(department_id=department_id)
     return ApiResponse(success=True, data=items)
 
@@ -137,7 +138,7 @@ async def unsettled_transactions(
 ):
     """특정 공급자의 미정산 거래 상세 목록 — 사용자가 거래 단위로 선택해 정산하기 위한 데이터."""
     service = SettlementService(db)
-    scoped_dept = user.department_id if user.role != UserRole.admin else None
+    scoped_dept = user.department_id if not sees_all(user) else None
     txs = await service.unsettled_transactions(vendor_id=vendor_id, department_id=scoped_dept)
     return ApiResponse(
         success=True,
@@ -169,7 +170,7 @@ async def create_settlement_from_transactions(
 ):
     """사용자가 선택한 거래 ID들로 한 건의 정산을 만든다."""
     service = SettlementService(db)
-    scoped_dept = user.department_id if user.role != UserRole.admin else None
+    scoped_dept = user.department_id if not sees_all(user) else None
     s = await service.create_from_transactions(
         vendor_id=body.vendor_id,
         transaction_ids=body.transaction_ids,
@@ -186,7 +187,7 @@ async def prepaid_by_vendor(
 ):
     """공급자별 사전입금 거래 집계 (정산관리에서 표시용)."""
     service = SettlementService(db)
-    department_id = user.department_id if user.role != UserRole.admin else None
+    department_id = user.department_id if not sees_all(user) else None
     items = await service.prepaid_by_vendor(department_id=department_id)
     return ApiResponse(success=True, data=items)
 
@@ -208,7 +209,7 @@ async def list_settlements(
     user: User = Depends(current_user),
 ):
     # member는 자기 부서로 강제
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         department_id = user.department_id
         unassigned = False
         if not department_id:
@@ -254,7 +255,7 @@ async def export_settlements_xlsx(
     from openpyxl.styles import Alignment
 
     # member는 본인 부서로 강제
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         department_id = user.department_id
         unassigned = False
         if not department_id:
@@ -400,7 +401,7 @@ async def settlements_status_counts(
     """탭 카운트용 — 정산 상태별 수. member는 자기 부서 한정."""
     from sqlalchemy import func as _func
     q = select(Settlement.status, _func.count(Settlement.id)).group_by(Settlement.status)
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"total": 0, "by_status": {}})
         q = q.where(Settlement.department_id == user.department_id)
@@ -420,7 +421,7 @@ async def settlements_attachment_counts(
     member는 본인 부서 정산만, admin은 전체.
     """
     from sqlalchemy import func as _func
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={})
         q = (
@@ -447,7 +448,7 @@ async def settlements_department_counts(
     """탭 배지용 부서별 정산 수 (member는 자기 부서만)."""
     service = SettlementService(db)
     counts = await service.department_counts()
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"total": 0, "unassigned": 0, "by_department": {}})
         my_count = counts["by_department"].get(user.department_id, 0)
@@ -484,7 +485,8 @@ async def get_settlement_details(
     if not s:
         raise HTTPException(status_code=404, detail="정산을 찾을 수 없습니다.")
     # member 권한 가드
-    if user.role != UserRole.admin and s.department_id != user.department_id:
+    from app.services.workflow_service import can_access_department
+    if not await can_access_department(db, user, s.department_id):
         raise HTTPException(status_code=403, detail="다른 부서의 정산은 조회할 수 없습니다.")
 
     # 매칭된 거래
@@ -549,9 +551,10 @@ async def approve_settlement(
     settlement_id: uuid.UUID,
     body: SettlementReview,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_reviewer),
 ):
     service = SettlementService(db)
-    settlement = await service.approve(settlement_id, body)
+    settlement = await service.approve(settlement_id, body, actor_id=user.id)
     return ApiResponse(success=True, data=SettlementOut.model_validate(settlement))
 
 
@@ -560,9 +563,10 @@ async def reject_settlement(
     settlement_id: uuid.UUID,
     body: SettlementReview,
     db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_reviewer),
 ):
     service = SettlementService(db)
-    settlement = await service.reject(settlement_id, body)
+    settlement = await service.reject(settlement_id, body, actor_id=user.id)
     return ApiResponse(success=True, data=SettlementOut.model_validate(settlement))
 
 
@@ -570,6 +574,7 @@ async def reject_settlement(
 async def issue_invoice_from_settlement(
     settlement_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_staff),
 ):
     """승인된 정산 1건을 청구서로 발행한다."""
     service = InvoiceService(db)
@@ -599,7 +604,7 @@ async def delete_settlement(
             detail="청구서가 발행된 정산은 삭제할 수 없습니다. 청구서를 먼저 처리하세요.",
         )
     # member는 본인 부서 정산만 삭제 가능
-    if user.role != UserRole.admin and s.department_id != user.department_id:
+    if not sees_all(user) and s.department_id != user.department_id:
         raise HTTPException(status_code=403, detail="다른 부서의 정산은 삭제할 수 없습니다.")
     await db.delete(s)
     await db.commit()
@@ -610,7 +615,7 @@ async def delete_settlement(
 async def issue_invoice_from_settlements(
     body: IssueInvoiceFromSettlements,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(current_user),
+    user: User = Depends(require_staff),
 ):
     """여러 정산을 한 청구서로 통합 발행한다.
 

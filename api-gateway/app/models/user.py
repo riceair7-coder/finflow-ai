@@ -2,7 +2,9 @@
 
 역할(role):
     - admin: 전체 권한 + 사용자/부서 관리
-    - member: 자기 부서 정산/청구서/거래만 조회·작성
+    - reviewer: 관재팀 — 전 부서 열람, 부서 청구 확인/반려, 미배정 거래 부서 배정
+    - finance: 재무팀 — 전 부서 열람, (예정) 지급 처리
+    - member: 부서 담당자 — 자기 부서(+지정된 담당 부서) 거래 청구
 """
 import enum
 import uuid
@@ -16,6 +18,8 @@ from app.database import Base
 
 class UserRole(str, enum.Enum):
     admin = "admin"
+    reviewer = "reviewer"
+    finance = "finance"
     member = "member"
 
 

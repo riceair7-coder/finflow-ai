@@ -69,6 +69,8 @@ class TransactionOut(BaseModel):
     is_prepaid: bool = False
     is_settlement_target: bool = False
     is_settled: bool = False  # 정산관리로 넘어감(정산 묶임) 여부 — 응답 시 계산되는 파생값
+    # 결재 단계 (파생): unclaimed | requested | returned | confirmed | paid | prepaid
+    stage: Optional[str] = None
     paid_at: Optional[date] = None
     ai_classification_confidence: Optional[float] = None
     source: TransactionSource

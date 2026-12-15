@@ -25,7 +25,7 @@ from app.schemas.transaction import (
     TransactionOut,
 )
 from app.services.ai_service import ai_client
-from app.services.auth_service import current_user, require_admin
+from app.services.auth_service import current_user, sees_all, require_admin
 from app.services.tax_invoice_parser import parse_tax_invoice
 
 router = APIRouter()
@@ -98,14 +98,25 @@ async def create_transaction(
     return ApiResponse(success=True, data=TransactionOut.model_validate(tx))
 
 
+class _Matched(set):
+    """정산에 묶인 거래 id 집합 + 거래별 결재 단계(.stage)."""
+    stage: dict
+
+
 async def _matched_tx_ids(db: AsyncSession) -> set[str]:
-    """모든 정산에 묶인 거래 id 집합 (반려 정산은 제외 — 거래가 미정산으로 복귀)."""
+    """모든 정산에 묶인 거래 id 집합 (취소 정산은 제외 — 거래가 미정산으로 복귀).
+
+    반환 객체의 .stage 에 {거래id: requested|returned|confirmed|paid} 를 담는다.
+    """
     r = await db.execute(
-        select(Settlement.matched_transactions).where(Settlement.status != SettlementStatus.rejected)
+        select(Settlement.matched_transactions, Settlement.stage).where(Settlement.status != SettlementStatus.rejected)
     )
-    ids: set[str] = set()
-    for row in r.all():
-        ids.update(row[0] or [])
+    ids = _Matched()
+    ids.stage = {}
+    for tx_ids, stage in r.all():
+        for tid in tx_ids or []:
+            ids.add(tid)
+            ids.stage[str(tid)] = stage or "requested"
     return ids
 
 
@@ -120,7 +131,15 @@ def _apply_view_filter(q, view: str, is_prepaid: Optional[bool], matched: set[st
     - prepaid     : 사전입금
     - all         : 필터 없음(legacy is_prepaid 파라미터만 존재 시 적용)
     """
-    if view == "unprocessed":
+    if view == "unclaimed":  # 청구 전 = 사전입금X + 어떤 청구에도 안 묶임 (옛 '정산대상' 표시 무시)
+        q = q.where(Transaction.is_prepaid.is_(False))
+        if matched:
+            q = q.where(~Transaction.id.in_(list(matched)))
+    elif view in ("in_progress", "done"):
+        want = {"requested", "returned", "confirmed"} if view == "in_progress" else {"paid"}
+        ids = [t for t, st in getattr(matched, "stage", {}).items() if st in want]
+        q = q.where(Transaction.id.in_(ids)) if ids else q.where(false())
+    elif view == "unprocessed":
         q = q.where(Transaction.is_prepaid.is_(False), Transaction.is_settlement_target.is_(False))
         if matched:
             q = q.where(~Transaction.id.in_(matched))
@@ -182,7 +201,7 @@ async def _build_filtered_tx_query(
         )
 
     # 권한 필터: member는 자기 부서만 조회 가능
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         q = q.where(Transaction.department_id == user.department_id) if user.department_id \
             else q.where(Transaction.department_id.is_(None))
     elif unassigned:
@@ -201,7 +220,7 @@ async def list_transactions(
     vendor_id: Optional[str] = None,
     department_id: Optional[str] = None,
     unassigned: bool = Query(False, description="부서 미배정 거래만 (department_id IS NULL)"),
-    view: Literal["unprocessed", "target", "settled", "prepaid", "all"] = Query(
+    view: Literal["unclaimed", "in_progress", "done", "unprocessed", "target", "settled", "prepaid", "all"] = Query(
         "unprocessed",
         description="기본 'unprocessed'=사전입금X+정산대상X+정산미배정. 'target'=정산대상. 'settled'=정산묶임. 'prepaid'=사전입금. 'all'=전체"
     ),
@@ -232,7 +251,9 @@ async def list_transactions(
     out = []
     for t in items:
         t.is_settled = str(t.id) in matched
-        out.append(TransactionOut.model_validate(t))
+        o = TransactionOut.model_validate(t)
+        o.stage = "prepaid" if t.is_prepaid else matched.stage.get(str(t.id), "unclaimed")
+        out.append(o)
 
     return PaginatedResponse(
         success=True,
@@ -254,7 +275,7 @@ async def export_transactions_xlsx(
     vendor_id: Optional[str] = None,
     department_id: Optional[str] = None,
     unassigned: bool = Query(False),
-    view: Literal["unprocessed", "target", "settled", "prepaid", "all"] = Query("unprocessed"),
+    view: Literal["unclaimed", "in_progress", "done", "unprocessed", "target", "settled", "prepaid", "all"] = Query("unprocessed"),
     is_prepaid: Optional[bool] = Query(None),
     date_from: Optional[date_cls] = Query(None),
     date_to: Optional[date_cls] = Query(None),
@@ -383,7 +404,7 @@ async def export_transactions_xlsx(
 
 @router.get("/department-counts", response_model=ApiResponse[dict])
 async def transactions_department_counts(
-    view: Literal["unprocessed", "target", "settled", "prepaid", "all"] = Query(
+    view: Literal["unclaimed", "in_progress", "done", "unprocessed", "target", "settled", "prepaid", "all"] = Query(
         "unprocessed",
         description="배지 수를 현재 뷰(목록)와 동일 기준으로 계산. 기본 'unprocessed'.",
     ),
@@ -399,7 +420,7 @@ async def transactions_department_counts(
     matched = await _matched_tx_ids(db)
 
     # member는 자기 부서 카운트만, admin은 전체
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"total": 0, "unassigned": 0, "by_department": {}})
         q = select(func.count()).select_from(Transaction).where(Transaction.department_id == user.department_id)
@@ -482,7 +503,7 @@ async def delete_transaction(
     t = r.scalar_one_or_none()
     if not t:
         raise HTTPException(status_code=404, detail="거래를 찾을 수 없습니다.")
-    if user.role != UserRole.admin and t.department_id != user.department_id:
+    if not sees_all(user) and t.department_id != user.department_id:
         raise HTTPException(status_code=403, detail="다른 부서의 거래는 삭제할 수 없습니다.")
     await db.delete(t)
     await db.commit()
@@ -500,7 +521,7 @@ async def bulk_delete_transactions(
         return ApiResponse(success=True, data={"deleted": 0})
 
     q = select(Transaction).where(Transaction.id.in_(body.tx_ids))
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"deleted": 0})
         q = q.where(Transaction.department_id == user.department_id)
@@ -530,10 +551,13 @@ async def bulk_set_prepaid(
         return ApiResponse(success=True, data={"updated": 0})
 
     q = select(Transaction).where(Transaction.id.in_(body.tx_ids))
-    if user.role != UserRole.admin:
-        if not user.department_id:
+    if not sees_all(user):
+        # 부서 담당자: 본인 부서 + 담당 지정 부서
+        from app.services.workflow_service import claim_department_ids
+        my_depts = await claim_department_ids(db, user)
+        if not my_depts:
             return ApiResponse(success=True, data={"updated": 0})
-        q = q.where(Transaction.department_id == user.department_id)
+        q = q.where(Transaction.department_id.in_(list(my_depts)))
 
     rows = await db.execute(q)
     allowed_ids = [t.id for t in rows.scalars().all()]
@@ -578,7 +602,7 @@ async def bulk_set_settlement_target(
         return ApiResponse(success=True, data={"updated": 0})
 
     q = select(Transaction).where(Transaction.id.in_(body.tx_ids))
-    if user.role != UserRole.admin:
+    if not sees_all(user):
         if not user.department_id:
             return ApiResponse(success=True, data={"updated": 0})
         q = q.where(Transaction.department_id == user.department_id)

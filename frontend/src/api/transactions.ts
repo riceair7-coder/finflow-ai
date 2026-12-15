@@ -16,6 +16,7 @@ export interface Transaction {
   is_prepaid?: boolean
   is_settlement_target?: boolean
   is_settled?: boolean
+  stage?: import('./workflow').Stage
   paid_at?: string | null
   ai_classification_confidence?: number
   source: 'card' | 'bank' | 'manual' | 'ocr' | 'hometax'
@@ -42,7 +43,7 @@ export const transactionsApi = {
   list: (params?: {
     page?: number; limit?: number; status?: string; vendor_id?: string;
     department_id?: string; unassigned?: boolean;
-    view?: 'unprocessed' | 'target' | 'settled' | 'prepaid' | 'all';
+    view?: 'unclaimed' | 'in_progress' | 'done' | 'unprocessed' | 'target' | 'settled' | 'prepaid' | 'all';
     date_from?: string; date_to?: string;
     amount_min?: number; amount_max?: number;
     is_prepaid?: boolean;
@@ -54,7 +55,7 @@ export const transactionsApi = {
   exportXlsx: (params: Record<string, any>) =>
     apiClient.get('/api/v1/transactions/export-xlsx', { params, responseType: 'blob' }),
 
-  departmentCounts: (view?: 'unprocessed' | 'target' | 'settled' | 'prepaid' | 'all') =>
+  departmentCounts: (view?: 'unclaimed' | 'in_progress' | 'done' | 'unprocessed' | 'target' | 'settled' | 'prepaid' | 'all') =>
     apiClient.get<{ success: boolean; data: { total: number; unassigned: number; by_department: Record<string, number> } }>('/api/v1/transactions/department-counts', { params: view ? { view } : undefined }),
 
   get: (id: string) =>

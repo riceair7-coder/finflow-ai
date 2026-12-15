@@ -88,6 +88,78 @@ async def migrate_schema() -> None:
         )""",
         "CREATE INDEX IF NOT EXISTS ix_user_secondary_emails_user_id "
         "ON user_secondary_emails (user_id)",
+        # 결재 흐름 (009) — 역할 추가, 정산 단계/처리자, 부서 담당자, 단계 이력
+        "ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'reviewer'",
+        "ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'finance'",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS stage VARCHAR(20)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS requested_by VARCHAR(36)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS requested_at TIMESTAMP",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS return_reason TEXT",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS claimed_amount NUMERIC(15,2)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS request_note TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_settlements_stage ON settlements (stage)",
+        # 단계가 비어 있는 기존 정산을 status 기준으로 채운다 (idempotent — stage IS NULL만)
+        """UPDATE settlements SET stage = CASE status::text
+            WHEN 'paid' THEN 'paid'
+            WHEN 'approved' THEN 'confirmed'
+            WHEN 'rejected' THEN 'cancelled'
+            ELSE 'requested' END
+           WHERE stage IS NULL""",
+        """CREATE TABLE IF NOT EXISTS department_assignees (
+            id VARCHAR(36) PRIMARY KEY,
+            department_id VARCHAR(36) NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_department_assignee UNIQUE (department_id, user_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_department_assignees_user_id ON department_assignees (user_id)",
+        """CREATE TABLE IF NOT EXISTS settlement_events (
+            id VARCHAR(36) PRIMARY KEY,
+            settlement_id VARCHAR(36) NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
+            from_stage VARCHAR(20),
+            to_stage VARCHAR(20) NOT NULL,
+            actor_id VARCHAR(36),
+            memo TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_settlement_events_settlement_id ON settlement_events (settlement_id)",
+        # 결재 흐름 (009) — 역할 추가, 정산 단계/처리자, 부서 담당자, 단계 이력
+        "ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'reviewer'",
+        "ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'finance'",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS stage VARCHAR(20)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS requested_by VARCHAR(36)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS requested_at TIMESTAMP",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS reviewed_at TIMESTAMP",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS return_reason TEXT",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS claimed_amount NUMERIC(15,2)",
+        "ALTER TABLE settlements ADD COLUMN IF NOT EXISTS request_note TEXT",
+        "CREATE INDEX IF NOT EXISTS ix_settlements_stage ON settlements (stage)",
+        # 단계가 비어 있는 기존 정산을 status 기준으로 채운다 (idempotent — stage IS NULL만)
+        """UPDATE settlements SET stage = CASE status::text
+            WHEN 'paid' THEN 'paid'
+            WHEN 'approved' THEN 'confirmed'
+            WHEN 'rejected' THEN 'cancelled'
+            ELSE 'requested' END
+           WHERE stage IS NULL""",
+        """CREATE TABLE IF NOT EXISTS department_assignees (
+            id VARCHAR(36) PRIMARY KEY,
+            department_id VARCHAR(36) NOT NULL REFERENCES departments(id) ON DELETE CASCADE,
+            user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT uq_department_assignee UNIQUE (department_id, user_id)
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_department_assignees_user_id ON department_assignees (user_id)",
+        """CREATE TABLE IF NOT EXISTS settlement_events (
+            id VARCHAR(36) PRIMARY KEY,
+            settlement_id VARCHAR(36) NOT NULL REFERENCES settlements(id) ON DELETE CASCADE,
+            from_stage VARCHAR(20),
+            to_stage VARCHAR(20) NOT NULL,
+            actor_id VARCHAR(36),
+            memo TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )""",
+        "CREATE INDEX IF NOT EXISTS ix_settlement_events_settlement_id ON settlement_events (settlement_id)",
     ]
     # 각 statement를 별도 트랜잭션으로 — 하나가 실패해도(이미 존재 등) 후속은 진행
     for sql in statements:

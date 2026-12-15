@@ -2,11 +2,12 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.routers import auth, transactions, settlements, invoices, ar_tracker, reports, vendors, departments, users
+from app.routers import auth, transactions, settlements, invoices, ar_tracker, reports, vendors, departments, users, workflow
+from app.services.auth_service import current_user
 from app.websocket.router import router as ws_router
 from app.core.exceptions import add_exception_handlers
 from app.database import create_tables, migrate_schema, AsyncSessionLocal
@@ -203,14 +204,15 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
-app.include_router(users.router, prefix="/api/v1/users", tags=["users"])
-app.include_router(transactions.router, prefix="/api/v1/transactions", tags=["transactions"])
-app.include_router(settlements.router, prefix="/api/v1/settlements", tags=["settlements"])
-app.include_router(invoices.router, prefix="/api/v1/invoices", tags=["invoices"])
-app.include_router(ar_tracker.router, prefix="/api/v1/ar", tags=["ar"])
-app.include_router(reports.router, prefix="/api/v1/reports", tags=["reports"])
-app.include_router(vendors.router, prefix="/api/v1/vendors", tags=["vendors"])
-app.include_router(departments.router, prefix="/api/v1/departments", tags=["departments"])
+app.include_router(users.router, prefix="/api/v1/users", tags=["users"], dependencies=[Depends(current_user)])
+app.include_router(transactions.router, prefix="/api/v1/transactions", tags=["transactions"], dependencies=[Depends(current_user)])
+app.include_router(settlements.router, prefix="/api/v1/settlements", tags=["settlements"], dependencies=[Depends(current_user)])
+app.include_router(invoices.router, prefix="/api/v1/invoices", tags=["invoices"], dependencies=[Depends(current_user)])
+app.include_router(ar_tracker.router, prefix="/api/v1/ar", tags=["ar"], dependencies=[Depends(current_user)])
+app.include_router(reports.router, prefix="/api/v1/reports", tags=["reports"], dependencies=[Depends(current_user)])
+app.include_router(vendors.router, prefix="/api/v1/vendors", tags=["vendors"], dependencies=[Depends(current_user)])
+app.include_router(departments.router, prefix="/api/v1/departments", tags=["departments"], dependencies=[Depends(current_user)])
+app.include_router(workflow.router, prefix="/api/v1/workflow", tags=["workflow"], dependencies=[Depends(current_user)])
 app.include_router(ws_router, tags=["websocket"])
 
 add_exception_handlers(app)
