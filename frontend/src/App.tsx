@@ -20,7 +20,7 @@ import { useWebSocket } from './hooks/useWebSocket'
 import { useNotificationStore } from './store/notificationStore'
 import { useAuthStore } from './store/authStore'
 import { useWsStore } from './store/wsStore'
-import { ROLE_LABEL } from './api/auth'
+import { ROLE_LABEL, authApi } from './api/auth'
 import { Badge, useTodoCounts } from './components/workflow/shared'
 
 const queryClient = new QueryClient({
@@ -204,7 +204,16 @@ function AppInner() {
   const hydrate = useAuthStore(s => s.hydrate)
   const isAdmin = user?.role === 'admin'
 
-  useEffect(() => { hydrate() }, [hydrate])
+  useEffect(() => {
+    hydrate()
+    // 저장된 사용자 정보는 로그인 시점 값이라, 역할·부서가 바뀌면 다시 로그인할 때까지
+    // 옛 값으로 화면이 갈린다. 앱을 열 때마다 서버 기준으로 갱신한다.
+    const { token, setAuth } = useAuthStore.getState()
+    if (!token) return
+    authApi.me()
+      .then(r => { if (r.data?.data) setAuth(r.data.data, token) })
+      .catch(() => { /* 401은 apiClient 인터셉터가 처리 */ })
+  }, [hydrate])
 
   if (!user) {
     return (
