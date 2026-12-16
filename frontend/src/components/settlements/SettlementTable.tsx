@@ -7,6 +7,7 @@ import { vendorsApi } from '../../api/vendors'
 import { departmentsApi } from '../../api/departments'
 import { STATUS_COLORS, STATUS_LABELS } from '../../types'
 import { useAuthStore } from '../../store/authStore'
+import { seesAll } from '../../api/auth'
 import { SearchPanel, type SearchFilters } from '../common/SearchPanel'
 import { buildDeptPaletteMap, lookupPalette, NEUTRAL } from '../../utils/deptColor'
 import clsx from 'clsx'
@@ -41,7 +42,7 @@ export function SettlementTable({ onFiltersChange }: { onFiltersChange?: (f: Set
   const [page, setPage] = useState(1)
   const [statusFilter, setStatusFilter] = useState<string>(searchParams.get('status') ?? '')
   const [deptTab, setDeptTab] = useState<string>(
-    initialUser && initialUser.role !== 'admin' && initialUser.department_id
+    initialUser && !seesAll(initialUser.role) && initialUser.department_id
       ? initialUser.department_id
       : DEPT_ALL_KEY
   )

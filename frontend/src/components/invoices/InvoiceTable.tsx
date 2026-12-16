@@ -7,6 +7,7 @@ import { departmentsApi } from '../../api/departments'
 import { apiClient } from '../../api/client'
 import { StatusBadge } from '../common/StatusBadge'
 import { useAuthStore } from '../../store/authStore'
+import { seesAll } from '../../api/auth'
 import { SearchPanel, type SearchFilters } from '../common/SearchPanel'
 import { buildDeptPaletteMap, lookupPalette, NEUTRAL } from '../../utils/deptColor'
 import clsx from 'clsx'
@@ -47,7 +48,7 @@ export function InvoiceTable({ onFiltersChange }: { onFiltersChange?: (f: Invoic
 
   const [page, setPage] = useState(1)
   const [deptTab, setDeptTab] = useState<string>(
-    initialUser && initialUser.role !== 'admin' && initialUser.department_id
+    initialUser && !seesAll(initialUser.role) && initialUser.department_id
       ? initialUser.department_id
       : DEPT_ALL_KEY
   )

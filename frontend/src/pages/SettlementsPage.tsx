@@ -5,6 +5,7 @@ import { settlementsApi, type UnsettledVendor, type UnsettledTransaction } from 
 import { transactionsApi } from '../api/transactions'
 import { vendorsApi, type Vendor } from '../api/vendors'
 import { useAuthStore } from '../store/authStore'
+import { seesAll } from '../api/auth'
 
 function fmtKRW(n: number) { return `₩${n.toLocaleString('ko-KR')}` }
 
@@ -441,7 +442,7 @@ export function SettlementsPage() {
     queryKey: ['vendors-for-settlement', me?.role, me?.department_id],
     queryFn: () => vendorsApi.list({
       limit: 200,
-      department_id: me?.role !== 'admin' && me?.department_id ? me.department_id : undefined,
+      department_id: !seesAll(me?.role) && me?.department_id ? me.department_id : undefined,
     }),
   })
   const vendors = vendorData?.data.data ?? []
