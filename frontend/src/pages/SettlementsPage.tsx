@@ -5,7 +5,6 @@ import { settlementsApi, type UnsettledVendor, type UnsettledTransaction } from 
 import { transactionsApi } from '../api/transactions'
 import { vendorsApi, type Vendor } from '../api/vendors'
 import { useAuthStore } from '../store/authStore'
-import { seesAll } from '../api/auth'
 
 function fmtKRW(n: number) { return `₩${n.toLocaleString('ko-KR')}` }
 
@@ -439,11 +438,10 @@ export function SettlementsPage() {
 
   // member는 본인 부서 vendor만
   const { data: vendorData } = useQuery({
-    queryKey: ['vendors-for-settlement', me?.role, me?.department_id],
-    queryFn: () => vendorsApi.list({
-      limit: 200,
-      department_id: !seesAll(me?.role) && me?.department_id ? me.department_id : undefined,
-    }),
+    // 이름 표시용 조회 — 범위 제한은 미정산·정산 API가 하므로 공급자는 전체를 받는다
+    // (부서로 거르면 담당 지정 부서·거래와 공급자 부서가 다른 건의 이름이 ID로 나옴)
+    queryKey: ['vendors-for-settlement'],
+    queryFn: () => vendorsApi.list({ limit: 200 }),
   })
   const vendors = vendorData?.data.data ?? []
 
