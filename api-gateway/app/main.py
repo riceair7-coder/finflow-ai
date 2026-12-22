@@ -6,7 +6,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_fastapi_instrumentator import Instrumentator
 
-from app.routers import auth, transactions, settlements, invoices, ar_tracker, reports, vendors, departments, users, workflow
+from app.routers import auth, transactions, settlements, invoices, ar_tracker, reports, vendors, departments, users, workflow, prepay
 from app.services.auth_service import current_user
 from app.websocket.router import router as ws_router
 from app.core.exceptions import add_exception_handlers
@@ -213,6 +213,7 @@ app.include_router(reports.router, prefix="/api/v1/reports", tags=["reports"], d
 app.include_router(vendors.router, prefix="/api/v1/vendors", tags=["vendors"], dependencies=[Depends(current_user)])
 app.include_router(departments.router, prefix="/api/v1/departments", tags=["departments"], dependencies=[Depends(current_user)])
 app.include_router(workflow.router, prefix="/api/v1/workflow", tags=["workflow"], dependencies=[Depends(current_user)])
+app.include_router(prepay.router, prefix="/api/v1/prepay", tags=["prepay"], dependencies=[Depends(current_user)])
 app.include_router(ws_router, tags=["websocket"])
 
 add_exception_handlers(app)

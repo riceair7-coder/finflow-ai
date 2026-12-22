@@ -4,6 +4,7 @@
     - admin: 전체 권한 + 사용자/부서 관리
     - reviewer: 관재팀 — 전 부서 열람, 부서 청구 확인/반려, 미배정 거래 부서 배정
     - finance: 재무팀 — 전 부서 열람, (예정) 지급 처리
+    - ceo: 사장님 — 전 부서 열람, 지급승인
     - member: 부서 담당자 — 자기 부서(+지정된 담당 부서) 거래 청구
 """
 import enum
@@ -20,6 +21,7 @@ class UserRole(str, enum.Enum):
     admin = "admin"
     reviewer = "reviewer"
     finance = "finance"
+    ceo = "ceo"
     member = "member"
 
 

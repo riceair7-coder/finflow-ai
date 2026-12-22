@@ -87,7 +87,7 @@ def require_admin(user: User = Depends(current_user)) -> User:
 
 # ── 역할 헬퍼 ────────────────────────────────────────────────────────────────
 # 전 부서 데이터를 열람하는 역할. 기존 화면의 "admin이 아니면 자기 부서만" 분기는 이걸로 판정한다.
-ALL_DEPT_ROLES = (UserRole.admin, UserRole.reviewer, UserRole.finance)
+ALL_DEPT_ROLES = (UserRole.admin, UserRole.reviewer, UserRole.finance, UserRole.ceo)
 
 
 def sees_all(user: User) -> bool:

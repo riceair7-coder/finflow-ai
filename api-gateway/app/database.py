@@ -160,6 +160,19 @@ async def migrate_schema() -> None:
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )""",
         "CREATE INDEX IF NOT EXISTS ix_settlement_events_settlement_id ON settlement_events (settlement_id)",
+        # 선지급 요청 (010) — 사장님 역할. 테이블은 create_tables()가 만든다
+        "ALTER TYPE userrole ADD VALUE IF NOT EXISTS 'ceo'",
+        # 선지급 간편 요청 (011) — 받는 사람 여러 명, 개인 지급, 제목·작업일. 계좌는 payees로 옮김
+        "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS title VARCHAR(300)",
+        "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS work_date DATE",
+        "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS payees JSON",
+        "ALTER TABLE prepay_requests ALTER COLUMN reason DROP NOT NULL",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_bank",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_account",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_holder",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS bank_name",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS bank_account",
+        "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS bank_holder",
     ]
     # 각 statement를 별도 트랜잭션으로 — 하나가 실패해도(이미 존재 등) 후속은 진행
     for sql in statements:

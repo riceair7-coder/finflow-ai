@@ -123,6 +123,7 @@ function UserForm({
             <option value="member">부서 담당자 (자기 부서 청구)</option>
             <option value="reviewer">관재팀 (청구 확인·반려, 전 부서 열람)</option>
             <option value="finance">재무팀 (전 부서 열람, 지급)</option>
+            <option value="ceo">사장님 (전 부서 열람, 지급승인)</option>
             <option value="admin">관리자 (전체 + 사용자·부서 관리)</option>
           </select>
         </div>
@@ -303,6 +304,7 @@ export function UsersPage() {
                         u.role === 'admin' ? 'bg-amber-50 text-amber-700'
                           : u.role === 'reviewer' ? 'bg-violet-50 text-violet-700'
                           : u.role === 'finance' ? 'bg-emerald-50 text-emerald-700'
+                          : u.role === 'ceo' ? 'bg-rose-50 text-rose-700'
                           : 'bg-gray-100 text-gray-600',
                       )}>{ROLE_LABEL[u.role] ?? u.role}</span>
                     </td>

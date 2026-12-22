@@ -12,6 +12,7 @@ const DepartmentsPage  = lazy(() => import('./pages/DepartmentsPage').then(m => 
 const UsersPage        = lazy(() => import('./pages/UsersPage').then(m => ({ default: m.UsersPage })))
 const TodoPage         = lazy(() => import('./pages/TodoPage').then(m => ({ default: m.TodoPage })))
 const BoardPage        = lazy(() => import('./pages/BoardPage').then(m => ({ default: m.BoardPage })))
+const PrepayPage       = lazy(() => import('./pages/PrepayPage').then(m => ({ default: m.PrepayPage })))
 
 import { LoginPage } from './pages/LoginPage'
 import { NotificationToastContainer } from './components/common/NotificationToast'
@@ -22,17 +23,20 @@ import { useAuthStore } from './store/authStore'
 import { useWsStore } from './store/wsStore'
 import { ROLE_LABEL, authApi } from './api/auth'
 import { Badge, useTodoCounts } from './components/workflow/shared'
+import { usePrepayCounts } from './pages/PrepayPage'
+import { PrepayNotifier } from './components/prepay/PrepayNotifier'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
 })
 
 // 메뉴는 '지금 누구 차례인가' 기준: 할 일 → 진행 현황 → 원장(조회) → 관리
-type NavItem = { to: string; label: string; icon: string; end: boolean; adminOnly: boolean; badge?: 'todo' }
+type NavItem = { to: string; label: string; icon: string; end: boolean; adminOnly: boolean; badge?: 'todo' | 'prepay' }
 const navGroups: { title?: string; items: NavItem[] }[] = [
   { items: [
     { to: '/',      label: '할 일',     icon: '✓', end: true,  adminOnly: false, badge: 'todo' },
     { to: '/board', label: '진행 현황', icon: '▤', end: false, adminOnly: false },
+    { to: '/prepay', label: '선지급 요청', icon: '₩', end: false, adminOnly: false, badge: 'prepay' },
   ] },
   { title: '원장', items: [
     { to: '/dashboard',    label: '대시보드',  icon: '◈', end: false, adminOnly: false },
@@ -60,6 +64,12 @@ function RealtimeHandler() {
       qc.invalidateQueries({ queryKey: ['settlements'] })
       qc.invalidateQueries({ queryKey: ['dashboard-summary'] })
       qc.invalidateQueries({ queryKey: ['wf-todo-counts'] })
+    },
+    prepay_changed: () => {
+      // 내용 없는 신호: 각자 자기 권한으로 다시 묻는다
+      qc.invalidateQueries({ queryKey: ['prepay-counts'] })
+      qc.invalidateQueries({ queryKey: ['prepay-list'] })
+      window.dispatchEvent(new Event('prepay-changed'))
     },
     settlement_rejected: (data: any) => {
       addNotification({ type: 'warning', title: '정산 반려됨', message: data.settlement_no })
@@ -109,10 +119,12 @@ function Layout({ children }: { children: React.ReactNode }) {
   const clearAuth = useAuthStore(s => s.clear)
   const isAdmin = user?.role === 'admin'
   const { data: todo } = useTodoCounts()
+  const { data: pp } = usePrepayCounts()
   const [showChangePassword, setShowChangePassword] = useState(false)
 
   return (
     <div className="flex min-h-screen bg-slate-50">
+      <PrepayNotifier pending={pp?.total ?? 0} />
       {/* sticky — 긴 목록을 스크롤해도 메뉴가 따라오도록 */}
       <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r bg-white shadow-sm">
         {/* 로고 */}
@@ -152,6 +164,7 @@ function Layout({ children }: { children: React.ReactNode }) {
                         <span className="text-base leading-none">{icon}</span>
                         {label}
                         {badge === 'todo' && <Badge n={todo?.total} tone={isActive ? 'white' : 'rose'} />}
+                        {badge === 'prepay' && <Badge n={pp?.total} tone={isActive ? 'white' : 'rose'} />}
                       </>
                     )}
                   </NavLink>
@@ -233,6 +246,7 @@ function AppInner() {
           <Routes>
             <Route path="/"             element={<TodoPage />} />
             <Route path="/board"        element={<BoardPage />} />
+            <Route path="/prepay"       element={<PrepayPage />} />
             <Route path="/dashboard"    element={<DashboardPage />} />
             <Route path="/transactions" element={<TransactionsPage />} />
             <Route path="/settlements"  element={<SettlementsPage />} />

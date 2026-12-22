@@ -1,16 +1,17 @@
 import { apiClient } from './client'
 
-export type UserRole = 'admin' | 'reviewer' | 'finance' | 'member'
+export type UserRole = 'admin' | 'reviewer' | 'finance' | 'ceo' | 'member'
 
 export const ROLE_LABEL: Record<UserRole, string> = {
   admin: '관리자',
   reviewer: '관재팀',
   finance: '재무팀',
+  ceo: '사장님',
   member: '부서 담당자',
 }
 
 /** 전 부서 데이터를 보는 역할 (백엔드 sees_all 과 동일) */
-export const seesAll = (role?: UserRole | null) => role === 'admin' || role === 'reviewer' || role === 'finance'
+export const seesAll = (role?: UserRole | null) => role === 'admin' || role === 'reviewer' || role === 'finance' || role === 'ceo'
 export const isReviewerRole = (role?: UserRole | null) => role === 'admin' || role === 'reviewer'
 
 export interface User {
