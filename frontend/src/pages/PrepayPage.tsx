@@ -627,7 +627,7 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
     { k: ['ceo_pending'], label: '관재 확인', who: '관재팀', at: d.reviewed_at, by: d.reviewed_by_name },
     ...(d.ceo_required || d.stage === 'ceo_pending' ? [{ k: ['approved'] as PrepayStage[], label: '사장님 승인', who: '사장님', at: d.approved_at, by: d.approved_by_name }] : []),
     { k: ['paid'], label: '이체', who: '재무팀', at: d.paid_date, by: d.paid_by_name },
-    { k: ['closed'], label: d.evidence_type === 'none' ? '종결(증빙 없음)' : '증빙 확인', who: d.evidence_type === 'none' ? '이체 완료 때 자동' : '관재팀', at: d.closed_at, by: d.closed_by_name },
+    { k: ['closed'], label: d.evidence_type === 'none' ? '종결(증빙 없음)' : '증빙 확인', who: d.evidence_type === 'none' ? '이체 완료 때 자동' : '재무팀', at: d.closed_at, by: d.closed_by_name },
   ]
 
   return (

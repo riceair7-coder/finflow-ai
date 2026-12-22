@@ -8,7 +8,7 @@
 쪽지 형식(제목 / 구매품·사용내역 / 입금액 / 입금처: 은행 / 계좌 / 예금주 / 비고)과 같은 칸만 받는다.
 받는 사람은 여러 명일 수 있다(payees). 근거 자료는 300만 원 이상이거나 미등록 업체일 때만 필수.
 
-흐름: 요청(부서) → 관재 확인 → [사장님 승인] → 이체(재무팀) → 증빙 대기 → 종결(관재팀)
+흐름: 요청(부서) → 관재 확인 → [사장님 승인] → 이체(재무팀) → 증빙 대기 → 종결(재무팀 증빙 확인)
 사장님 승인 생략은 '월 온라인 구매 한도'(PREPAY_ONLINE_MONTHLY_LIMIT, 사장님 사전 승인) 안이면서
 건당 300만 원 미만인 온라인 건뿐이다. 한도가 정해지지 않았으면(0) 모든 건이 사장님 승인으로 간다.
 """
@@ -516,11 +516,11 @@ async def _checks(db: AsyncSession, r: PrepayRequest) -> list[dict]:
 def _todo_filter(user: User):
     stages = []
     if _is(user, UserRole.reviewer):
-        stages += [REQUESTED, PAID]
+        stages += [REQUESTED]
     if _is(user, UserRole.ceo):
         stages += [CEO_PENDING]
     if _is(user, UserRole.finance):
-        stages += [APPROVED]
+        stages += [APPROVED, PAID]   # 이체, 증빙 확인·종결
     return stages
 
 
@@ -789,7 +789,7 @@ async def detail(rid: str, user: User = Depends(current_user), db: AsyncSession 
         "review": r.stage == REQUESTED and _is(user, UserRole.reviewer),
         "approve": r.stage == CEO_PENDING and _is(user, UserRole.ceo),
         "pay": r.stage == APPROVED and _is(user, UserRole.finance),
-        "close": r.stage == PAID and _is(user, UserRole.reviewer),
+        "close": r.stage == PAID and _is(user, UserRole.finance),
         "receive": r.stage == PAID and r.kind == "online" and not r.received_at
                    and (r.requested_by == user.id or user.role == UserRole.admin),
         "resubmit": r.stage == RETURNED and (r.requested_by == user.id or user.role == UserRole.admin),
@@ -945,9 +945,9 @@ async def return_(rid: str, body: ReasonBody, user: User = Depends(current_user)
 
 @router.post("/{rid}/close", response_model=ApiResponse[dict])
 async def close(rid: str, body: CloseBody, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
-    """증빙 확인 후 종결 — 관재팀. 어떤 증빙(승인번호·세금계산서 번호 등)인지 메모 필수."""
-    if not _is(user, UserRole.reviewer):
-        raise HTTPException(403, "관재팀 권한이 필요합니다.")
+    """증빙 확인 후 종결 — 재무팀. 어떤 증빙(승인번호·세금계산서 번호 등)인지 메모 필수."""
+    if not _is(user, UserRole.finance):
+        raise HTTPException(403, "증빙 확인은 재무팀 업무입니다.")
     r = await _load(db, rid, user)
     _require_stage(r, PAID)
     await _event(db, r, CLOSED, user, body.evidence_note)
