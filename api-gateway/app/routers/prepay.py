@@ -60,7 +60,8 @@ STAGE_LABEL = {
 KIND_LABEL = {"online": "온라인 주문", "vendor": "업체 입금", "person": "개인 지급"}
 EVIDENCE_TYPES = {"cash_receipt": "현금영수증(지출증빙)", "tax_invoice": "전자세금계산서",
                   "card": "카드전표", "withholding": "원천징수(인건비·용역)",
-                  "invoice": "해외 인보이스", "receipt": "간이영수증(3만 원 이하)", "other": "기타"}
+                  "invoice": "해외 인보이스", "receipt": "간이영수증(3만 원 이하)", "other": "기타",
+                  "none": "증빙 없음(사유)"}   # none: 이체 완료 때 바로 종결
 DEFAULT_EVIDENCE = {"online": "cash_receipt", "vendor": "tax_invoice", "person": "withholding"}
 
 ATTACH_ROOT = Path(os.environ.get("PREPAY_ATTACHMENT_ROOT", "/app/storage/prepay-attachments")).resolve()
@@ -128,6 +129,7 @@ class PrepayIn(BaseModel):
     urgent: bool = False
     urgent_reason: Optional[str] = Field(None, max_length=1000)
     evidence_type: Optional[str] = None
+    no_evidence_reason: Optional[str] = Field(None, max_length=300)
     # 온라인 (모두 선택)
     market: Optional[str] = Field(None, max_length=50)
     seller_name: Optional[str] = Field(None, max_length=200)
@@ -206,6 +208,10 @@ async def _validate(db: AsyncSession, body: PrepayIn, old: Optional[PrepayReques
     d["amount"] = total
     d["evidence_type"] = body.evidence_type or DEFAULT_EVIDENCE[body.kind]
     _need(d["evidence_type"] in EVIDENCE_TYPES, "증빙 유형이 올바르지 않습니다.")
+    if d["evidence_type"] == "none":
+        _need(bool(body.no_evidence_reason), "'증빙 없음'은 사유를 적어 주세요(예: 경조사비, 일용직 일당).")
+    else:
+        d["no_evidence_reason"] = None
 
     # 받는 사람 — 주민번호는 암호화. 다시 올릴 때 비워 두면 같은 계좌의 기존 값을 유지
     prev = {(_digits(p.get("account")), p.get("holder")): p for p in ((old.payees or []) if old else [])}
@@ -434,6 +440,7 @@ def _out(r: PrepayRequest, users: dict, depts: dict, vends: dict, reveal: bool =
         "received_at": r.received_at.isoformat() if r.received_at else None,
         "closed_by_name": users.get(r.closed_by), "closed_at": r.closed_at.isoformat() if r.closed_at else None,
         "evidence_note": r.evidence_note, "return_reason": r.return_reason,
+        "no_evidence_reason": r.no_evidence_reason,
     }
 
 
@@ -491,6 +498,11 @@ async def _checks(db: AsyncSession, r: PrepayRequest) -> list[dict]:
     cond = [PrepayRequest.stage == PAID, PrepayRequest.id != r.id, PrepayRequest.evidence_due < date.today()]
     who = or_(PrepayRequest.requested_by == r.requested_by, *([PrepayRequest.vendor_id == r.vendor_id] if r.vendor_id else []))
     n = (await db.execute(select(func.count()).where(*cond, who))).scalar() or 0
+    if r.evidence_type == "none":
+        big = float(r.amount) > QUALIFIED_EVIDENCE_MIN
+        out.append({"key": "no_evidence", "label": "증빙 없음", "state": "warn" if big else "ok",
+                    "detail": f"사유: {r.no_evidence_reason or '-'} — 이체 완료 때 바로 종결"
+                    + (". 3만 원 초과라 적격증빙이 없으면 가산세(2%)가 붙을 수 있다. 경조사비처럼 원래 증빙이 없는 경우인지 확인" if big else "")})
     out.append({"key": "overdue", "label": "미증빙 선지급", "state": "fail" if n else "ok",
                 "detail": f"같은 요청자·거래처에 증빙 기한이 지난 선지급 {n}건" if n else "기한 지난 미증빙 없음"})
     att = (await db.execute(select(func.count()).where(PrepayAttachment.request_id == r.id))).scalar() or 0
@@ -971,11 +983,21 @@ async def paid(body: PaidBody, user: User = Depends(current_user), db: AsyncSess
     if pd > date.today():
         raise HTTPException(422, "이체일은 오늘 이후일 수 없습니다.")
     rows = (await db.execute(select(PrepayRequest).where(PrepayRequest.id.in_(body.ids)))).scalars().all()
+    closed = 0
     for r in rows:
         _require_stage(r, APPROVED)
+        if r.evidence_type == "none":
+            # 증빙이 원래 없는 건: 증빙 대기를 건너뛰고 바로 종결. 사유는 요청 때 받고 관재 확인 때 봤다.
+            await _event(db, r, PAID, user, f"이체일 {pd:%Y-%m-%d}")
+            note = f"증빙 없음 — {r.no_evidence_reason}"
+            r.stage, r.paid_by, r.paid_date, r.evidence_due = PAID, user.id, pd, None
+            await _event(db, r, CLOSED, user, note + " (이체 완료로 자동 종결)")
+            r.stage, r.evidence_note, r.closed_by, r.closed_at = CLOSED, note, user.id, datetime.now()
+            closed += 1
+            continue
         r.evidence_due = evidence_due_for(r.kind, pd)
         await _event(db, r, PAID, user, f"이체일 {pd:%Y-%m-%d} · 증빙 기한 {r.evidence_due:%Y-%m-%d}")
         r.stage, r.paid_by, r.paid_date = PAID, user.id, pd
     await db.commit()
     await _changed()
-    return ApiResponse(success=True, data={"paid": len(rows)})
+    return ApiResponse(success=True, data={"paid": len(rows), "closed": closed})

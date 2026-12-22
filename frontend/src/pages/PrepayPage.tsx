@@ -95,6 +95,9 @@ const EMPTY_PAYEE = { holder: '', bank: '', account: '', amount: 0 }
 const EMPTY: PrepayInput = {
   kind: 'vendor', title: '', payees: [{ ...EMPTY_PAYEE }], urgent: false, evidence_type: 'tax_invoice', cash_receipt_requested: false,
 }
+// '증빙 없음' 사유 빠른 선택 — 원래 증빙이 없는 지출만
+const NO_EVIDENCE_REASONS = ['경조사비', '일용직 일당 — 원천징수 신고로 갈음', '공과금·과태료 — 고지서', '회비·기부금 — 영수증 별도']
+
 const KIND_INFO: Record<PrepayKind, { t: string; d: string }> = {
   online: { t: '온라인 주문', d: '네이버페이·쿠팡 등 가상계좌' },
   vendor: { t: '업체 입금', d: '사업자에게 계좌이체' },
@@ -240,12 +243,34 @@ function RequestForm({ initial, editId, onDone }: { initial?: PrepayInput; editI
           </div>
         </div>
 
-        {online && (
+        {online && f.evidence_type !== 'none' && (
           <label className={`mt-4 flex items-start gap-2 rounded-xl p-3 text-sm ${!needReceipt ? 'bg-gray-50 text-gray-600' : f.cash_receipt_requested ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
             <input type="checkbox" className="mt-0.5" checked={f.cash_receipt_requested} onChange={e => set('cash_receipt_requested', e.target.checked)} />
             <span>주문할 때 <b>현금영수증(지출증빙)</b>을 회사 사업자번호로 신청했습니다{needReceipt ? ' (3만 원 초과 — 필수)' : ' (3만 원 이하는 선택)'}</span>
           </label>
         )}
+
+        <div className={`mt-4 rounded-xl p-3 text-sm ${f.evidence_type === 'none' ? 'bg-violet-50' : 'bg-gray-50'}`}>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-0.5" checked={f.evidence_type === 'none'}
+              onChange={e => setF(p => ({ ...p, evidence_type: e.target.checked ? 'none' : (meta?.default_evidence[p.kind] ?? 'other') }))} />
+            <span><b>증빙이 원래 없는 지출</b>입니다 (경조사비 등) — 이체가 끝나면 증빙 대기 없이 바로 종결됩니다</span>
+          </label>
+          {f.evidence_type === 'none' && (
+            <div className="mt-2 space-y-2 pl-6">
+              <div className="flex flex-wrap gap-1.5">
+                {NO_EVIDENCE_REASONS.map(x => (
+                  <button key={x} type="button" onClick={() => set('no_evidence_reason', x)}
+                    className={`rounded-full px-2.5 py-1 text-xs ring-1 ${f.no_evidence_reason === x ? 'bg-violet-600 text-white ring-violet-600' : 'bg-white text-gray-600 ring-gray-200'}`}>{x}</button>
+                ))}
+              </div>
+              <input className={inp} placeholder="증빙이 없는 이유 (필수)" value={f.no_evidence_reason ?? ''} onChange={e => set('no_evidence_reason', e.target.value)} />
+              {total > (meta?.qualified_evidence_min ?? 30000) && (
+                <p className="text-xs text-amber-700">3만 원이 넘는 지출에 세금계산서·카드전표·현금영수증이 없으면 가산세(2%)가 붙을 수 있습니다. 받을 수 있는 증빙이 있으면 체크를 풀어 주세요.</p>
+              )}
+            </div>
+          )}
+        </div>
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <Field label="비고"><textarea rows={2} className={inp} value={f.reason ?? ''} onChange={e => set('reason', e.target.value)} placeholder="예) 소방점검 지적사항" /></Field>
@@ -516,7 +541,7 @@ function toInput(d: PrepayDetail): PrepayInput {
   return {
     kind: d.kind, title: d.title ?? '', item_desc: d.item_desc ?? undefined, reason: d.reason ?? undefined, work_date: d.work_date,
     payees: d.payees.map(p => ({ holder: p.holder, bank: p.bank, account: p.account, amount: p.amount })),
-    desired_date: d.desired_date ?? undefined, urgent: d.urgent, urgent_reason: d.urgent_reason ?? undefined, evidence_type: d.evidence_type,
+    desired_date: d.desired_date ?? undefined, urgent: d.urgent, urgent_reason: d.urgent_reason ?? undefined, evidence_type: d.evidence_type, no_evidence_reason: d.no_evidence_reason ?? undefined,
     market: d.market ?? undefined, seller_name: d.seller_name ?? undefined, order_no: d.order_no ?? undefined, product_url: d.product_url ?? undefined,
     va_due: d.va_due ? d.va_due.slice(0, 16) : undefined, cash_receipt_requested: d.cash_receipt_requested, vendor_id: d.vendor_id,
   }
@@ -588,7 +613,7 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           {c.pay && (
             <span className="flex items-center gap-2">
               <input type="date" className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm" value={paidDate} max={new Date().toISOString().slice(0, 10)} onChange={e => setPaidDate(e.target.value)} />
-              <Btn onClick={() => act.mutate(() => prepayApi.paid([d.id], paidDate))}>이체 완료</Btn>
+              <Btn onClick={() => act.mutate(() => prepayApi.paid([d.id], paidDate))}>{d.evidence_type === 'none' ? '이체 완료·종결' : '이체 완료'}</Btn>
             </span>
           )}
           {c.close && <Btn onClick={() => setMode('close')}>증빙 확인·종결</Btn>}
@@ -602,7 +627,7 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
     { k: ['ceo_pending'], label: '관재 확인', who: '관재팀', at: d.reviewed_at, by: d.reviewed_by_name },
     ...(d.ceo_required || d.stage === 'ceo_pending' ? [{ k: ['approved'] as PrepayStage[], label: '사장님 승인', who: '사장님', at: d.approved_at, by: d.approved_by_name }] : []),
     { k: ['paid'], label: '이체', who: '재무팀', at: d.paid_date, by: d.paid_by_name },
-    { k: ['closed'], label: '증빙 확인', who: '관재팀', at: d.closed_at, by: d.closed_by_name },
+    { k: ['closed'], label: d.evidence_type === 'none' ? '종결(증빙 없음)' : '증빙 확인', who: d.evidence_type === 'none' ? '이체 완료 때 자동' : '관재팀', at: d.closed_at, by: d.closed_by_name },
   ]
 
   return (
@@ -666,7 +691,7 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           </>
         )}
         {d.kind !== 'online' && <Row k="지급 희망일" v={d.urgent ? '긴급' : d.desired_date} />}
-        <Row k="증빙" v={d.evidence_label + (d.kind === 'online' && d.evidence_type === 'cash_receipt' ? (d.cash_receipt_requested ? ' — 신청함' : ' — 미신청') : '')} />
+        <Row k="증빙" v={d.evidence_type === 'none' ? `증빙 없음 — ${d.no_evidence_reason ?? ''}` : d.evidence_label + (d.kind === 'online' && d.evidence_type === 'cash_receipt' ? (d.cash_receipt_requested ? ' — 신청함' : ' — 미신청') : '')} />
         <Row k="이체일" v={d.paid_date} />
         <Row k="증빙 기한" v={d.evidence_due && <span className={d.evidence_overdue_days ? 'font-semibold text-rose-600' : ''}>{d.evidence_due}{d.evidence_overdue_days ? ` (${d.evidence_overdue_days}일 지남)` : ''}</span>} />
         <Row k="수령" v={d.received_at && fmtDT(d.received_at)} />

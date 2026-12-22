@@ -96,6 +96,7 @@ export interface PrepayItem {
   closed_at: string | null
   evidence_note: string | null
   return_reason: string | null
+  no_evidence_reason: string | null
 }
 
 export interface PrepayDetail extends PrepayItem {
@@ -119,6 +120,7 @@ export interface PrepayInput {
   urgent: boolean
   urgent_reason?: string
   evidence_type: string
+  no_evidence_reason?: string
   market?: string
   seller_name?: string
   order_no?: string

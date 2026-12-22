@@ -167,6 +167,7 @@ async def migrate_schema() -> None:
         "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS work_date DATE",
         "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS payees JSON",
         "ALTER TABLE prepay_requests ALTER COLUMN reason DROP NOT NULL",
+        "ALTER TABLE prepay_requests ADD COLUMN IF NOT EXISTS no_evidence_reason VARCHAR(300)",
         "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_bank",
         "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_account",
         "ALTER TABLE prepay_requests DROP COLUMN IF EXISTS va_holder",

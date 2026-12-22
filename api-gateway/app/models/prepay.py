@@ -71,6 +71,7 @@ class PrepayRequest(Base):
     closed_by: Mapped[str | None] = mapped_column(String(36))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     evidence_note: Mapped[str | None] = mapped_column(Text)
+    no_evidence_reason: Mapped[str | None] = mapped_column(String(300))   # 증빙 없음일 때 사유(경조사비 등)
     return_reason: Mapped[str | None] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(DateTime, default=func.now())
