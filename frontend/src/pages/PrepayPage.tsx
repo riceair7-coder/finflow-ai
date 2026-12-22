@@ -372,6 +372,27 @@ function dueText(r: PrepayItem) {
   return null
 }
 
+/** 은행 대량이체 엑셀 내려받기. 목록·상세 창에서 같이 쓴다. */
+async function downloadTransferFile(ids: string[]) {
+  const res = await prepayApi.transferFile(ids)
+  const cd = String(res.headers['content-disposition'] ?? '')
+  const name = /filename="?([^"]+)"?/.exec(cd)?.[1] ?? 'prepay-transfer.xlsx'
+  const url = URL.createObjectURL(res.data as Blob)
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return { n: Number(res.headers['x-transfer-count'] ?? 0), unknown: Number(res.headers['x-unknown-bank'] ?? 0) }
+}
+
+async function blobErr(e: any) {
+  let msg = errMsg(e)
+  try { const t = await (e?.response?.data as Blob).text(); msg = JSON.parse(t).detail ?? msg } catch { /* 그대로 */ }
+  return msg
+}
+
+const transferDoneText = (unknown: number) => unknown
+  ? `은행 코드를 모르는 ${unknown}줄은 노란색입니다. 확인 후 은행에 올리세요.`
+  : '은행 대량이체에 올리고, 이체가 끝나면 "이체 완료"를 누르세요.'
+
 function RequestList({ box, onOpen }: { box: 'mine' | 'todo' | 'all'; onOpen: (id: string) => void }) {
   const user = useAuthStore(s => s.user)
   const qc = useQueryClient()
@@ -410,28 +431,16 @@ function RequestList({ box, onOpen }: { box: 'mine' | 'todo' | 'all'; onOpen: (i
     return items.length && items.every(r => r.stage === 'approved') && (role === 'finance' || role === 'admin') ? items : null
   }, [rows, sel, role])
   const tf = useMutation({
-    mutationFn: async () => {
-      const res = await prepayApi.transferFile(transferItems!.map(r => r.id))
-      const cd = String(res.headers['content-disposition'] ?? '')
-      const name = /filename="?([^"]+)"?/.exec(cd)?.[1] ?? 'prepay-transfer.xlsx'
-      const url = URL.createObjectURL(res.data as Blob)
-      const a = document.createElement('a'); a.href = url; a.download = name; a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 10_000)
-      return { n: Number(res.headers['x-transfer-count'] ?? 0), unknown: Number(res.headers['x-unknown-bank'] ?? 0) }
-    },
+    mutationFn: () => downloadTransferFile(transferItems!.map(r => r.id)),
     onSuccess: ({ n, unknown }) => {
       qc.invalidateQueries({ queryKey: ['prepay-detail'] })
-      toast.ok(`이체 파일을 받았습니다 (${n}명)`, unknown
-        ? `은행 코드를 모르는 ${unknown}줄은 노란색입니다. 확인 후 은행에 올리세요.`
-        : '은행 대량이체에 올리고, 이체가 끝나면 "이체 완료"를 누르세요.')
+      toast.ok(`이체 파일을 받았습니다 (${n}명)`, transferDoneText(unknown))
     },
-    onError: async (e: any) => {
-      // blob 응답이라 오류 문구를 직접 읽는다
-      let msg = errMsg(e)
-      try { const t = await (e?.response?.data as Blob).text(); msg = JSON.parse(t).detail ?? msg } catch { /* 그대로 */ }
-      toast.err('이체 파일 실패', msg)
-    },
+    onError: async (e: any) => toast.err('이체 파일 실패', await blobErr(e)),
   })
+  // 재무팀: 아무것도 안 골랐을 때 이체 대기 건을 한 번에 고르는 버튼
+  const approvedRows = (rows ?? []).filter(r => r.stage === 'approved')
+  const canTransfer = (role === 'finance' || role === 'admin') && approvedRows.length > 0 && sel.size === 0
 
   return (
     <div className="space-y-3">
@@ -442,6 +451,11 @@ function RequestList({ box, onOpen }: { box: 'mine' | 'todo' | 'all'; onOpen: (i
             <option key={s} value={s}>{({ requested: '관재 확인 대기', ceo_pending: '사장님 승인 대기', approved: '이체 대기', paid: '증빙 대기', closed: '종결', returned: '반려', cancelled: '취소' })[s]}</option>)}
         </select>
         <input className="w-56 rounded-lg border border-gray-200 px-3 py-2 text-sm" placeholder="번호·제목·주문번호" value={q} onChange={e => setQ(e.target.value)} />
+        {canTransfer && (
+          <Btn tone="soft" className="ml-auto" onClick={() => setSel(new Set(approvedRows.map(r => r.id)))}>
+            이체 대기 {approvedRows.length}건 모두 선택 → 이체 파일
+          </Btn>
+        )}
         {transferItems && (
           <Btn tone="ghost" className="ml-auto" onClick={() => tf.mutate()} disabled={tf.isPending}>
             ⬇ 이체 파일 받기 ({transferItems.length}건 · {won(transferItems.reduce((a, r) => a + r.amount, 0))})
@@ -528,6 +542,14 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
     setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
 
+  const tf = useMutation({
+    mutationFn: () => downloadTransferFile([id]),
+    onSuccess: ({ n, unknown }) => {
+      qc.invalidateQueries({ queryKey: ['prepay-detail'] })
+      toast.ok(`이체 파일을 받았습니다 (${n}명)`, transferDoneText(unknown))
+    },
+    onError: async (e: any) => toast.err('이체 파일 실패', await blobErr(e)),
+  })
   if (!d) return <Drawer title="불러오는 중…" onClose={onClose}><div className="h-40 animate-pulse rounded-xl bg-gray-100" /></Drawer>
   if (mode === 'edit') return (
     <Drawer title={`${d.request_no} 고쳐서 다시 올리기`} onClose={() => setMode(null)} wide>
@@ -560,6 +582,9 @@ function DetailDrawer({ id, onClose }: { id: string; onClose: () => void }) {
           {c.receive && <Btn tone="soft" onClick={() => act.mutate(() => prepayApi.received(d.id))}>물품 받았음</Btn>}
           {c.review && <Btn onClick={() => act.mutate(() => prepayApi.review([d.id]))}>관재 확인</Btn>}
           {c.approve && <Btn onClick={() => act.mutate(() => prepayApi.approve([d.id]))}>지급 승인</Btn>}
+          {c.pay && (
+            <Btn tone="ghost" disabled={tf.isPending} onClick={() => tf.mutate()}>⬇ 이체 파일</Btn>
+          )}
           {c.pay && (
             <span className="flex items-center gap-2">
               <input type="date" className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm" value={paidDate} max={new Date().toISOString().slice(0, 10)} onChange={e => setPaidDate(e.target.value)} />
